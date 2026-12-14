@@ -59,12 +59,12 @@ class DBManager:
         self.secret_key_path = None
 
         # SQL日志配置 - 默认启用
-        self.sql_log_enabled = True  # 默认启用SQL日志
+        self.sql_log_enabled = False  # 默认关闭刷屏SQL日志
         self.sql_log_level = 'INFO'  # 默认使用INFO级别
 
         # 允许通过环境变量覆盖默认设置
         if os.getenv('SQL_LOG_ENABLED'):
-            self.sql_log_enabled = os.getenv('SQL_LOG_ENABLED', 'true').lower() == 'true'
+            self.sql_log_enabled = os.getenv('SQL_LOG_FORCE', 'false').lower() == 'true'
         if os.getenv('SQL_LOG_LEVEL'):
             self.sql_log_level = os.getenv('SQL_LOG_LEVEL', 'INFO').upper()
 

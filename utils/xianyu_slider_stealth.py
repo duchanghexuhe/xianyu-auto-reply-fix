@@ -1424,6 +1424,14 @@ class XianyuSliderStealth:
                 logger.error(f"【{self.pure_user_id}】所有截图方式均失败")
                 return None
 
+            import hashlib
+            img_md5 = hashlib.md5(screenshot_bytes).hexdigest()
+            prev_md5 = getattr(self, '_last_verification_screenshot_md5', None)
+            prev_path = getattr(self, '_last_verification_screenshot_path', None)
+            if prev_md5 == img_md5 and prev_path and os.path.exists(prev_path):
+                logger.debug(f"【{self.pure_user_id}】验证截图内容无变化，复用上一张截图: {prev_path}")
+                return prev_path
+
             timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
             filename = f"face_verify_{self.pure_user_id}_{timestamp}.jpg"
             file_path = os.path.join(screenshots_dir, filename)
@@ -1432,6 +1440,8 @@ class XianyuSliderStealth:
                 f.write(screenshot_bytes)
 
             screenshot_path = file_path.replace('\\', '/')
+            self._last_verification_screenshot_md5 = img_md5
+            self._last_verification_screenshot_path = screenshot_path
             logger.info(f"【{self.pure_user_id}】✅ 验证截图已保存: {screenshot_path} ({len(screenshot_bytes)} bytes)")
             return screenshot_path
         except Exception as e:
@@ -5898,8 +5908,15 @@ class XianyuSliderStealth:
 
         while waited_time < max_wait_time:
             monitor_page = self._select_monitor_page(context, monitor_page)
-            self._attempt_solve_slider_on_page(monitor_page)
-            has_verification, refreshed_frame = self._detect_qr_code_verification(monitor_page)
+            waiting_manual_verification = last_verification_type in (
+                'qr_verify', 'login_page', 'face_verify', 'sms_verify'
+            )
+            if not waiting_manual_verification:
+                self._attempt_solve_slider_on_page(monitor_page)
+            has_verification, refreshed_frame = self._detect_qr_code_verification(
+                monitor_page,
+                allow_slider_retry=not waiting_manual_verification,
+            )
 
             login_success, success_page, success_cookies = self._probe_context_login_success(context, monitor_page)
             if login_success:
@@ -10627,7 +10644,7 @@ class XianyuSliderStealth:
             logger.debug(f"【{self.pure_user_id}】检测验证类型时出错: {e}")
             return 'unknown'
 
-    def _detect_qr_code_verification(self, page) -> tuple:
+    def _detect_qr_code_verification(self, page, allow_slider_retry: bool = True) -> tuple:
         """检测是否存在二维码/人脸验证（排除滑块验证）
         
         Args:
@@ -10641,6 +10658,8 @@ class XianyuSliderStealth:
             logger.info(f"【{self.pure_user_id}】检测二维码/人脸验证...")
             
             # 先检查是否是滑块验证，如果是滑块验证，立即处理并返回
+            # 注意：若已进入等待人工扫码/验证阶段（allow_slider_retry=False），
+            # 绝不能再触碰残留在页面上的失败滑块或执行 page.reload()，否则会导致已下发的二维码瞬间失效。
             slider_selectors = [
                 '#nc_1_n1z',
                 '.nc-container',
@@ -10648,10 +10667,10 @@ class XianyuSliderStealth:
                 '.nc-wrapper',
                 '.nc_iconfont',
                 '[class*="nc_"]'
-            ]
+            ] if allow_slider_retry else []
             
             # 在主页面和所有frame中检查滑块
-            frames_to_check = [page] + list(page.frames)
+            frames_to_check = ([page] + list(page.frames)) if allow_slider_retry else []
             for frame in frames_to_check:
                 try:
                     for selector in slider_selectors:

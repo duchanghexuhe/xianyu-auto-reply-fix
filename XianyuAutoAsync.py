@@ -2066,7 +2066,7 @@ class XianyuLive:
         self.stream_watchdog_task = None
         self.stream_watchdog_check_interval = max(self.heartbeat_interval, 15)
         self.stream_watchdog_grace_period = max(self.heartbeat_interval * 4, 120)
-        self.message_stream_watchdog_timeout = max(self.session_keepalive_interval * 3, 1800)
+        self.message_stream_watchdog_timeout = max(self.session_keepalive_interval * 3, 7200)
         self.stream_watchdog_trigger_times = deque(maxlen=8)
         self.message_stream_notification_window = max(self.message_stream_watchdog_timeout * 2, 3600)
         self.message_stream_notification_cooldown = max(self.message_stream_watchdog_timeout, 1800)
@@ -11300,6 +11300,10 @@ class XianyuLive:
                 return
 
             notification_key = f"token:{notification_type}"
+            if verification_url or attachment_path:
+                import hashlib as _hl
+                _verify_sig = _hl.md5(f"{verification_type or ''}|{verification_url or ''}|{attachment_path or ''}".encode('utf-8')).hexdigest()[:10]
+                notification_key = f"token:{notification_type}:verify:{_verify_sig}"
 
             # 为Token刷新异常通知使用特殊的3小时冷却时间
             # 基于错误消息内容判断是否为Token相关异常
@@ -17806,6 +17810,16 @@ class XianyuLive:
                             # 开始初始化
                             await self.init(websocket)
                             logger.info(f"【{self.cookie_id}】WebSocket初始化完成！")
+
+                            # 防止竞态：若初始化期间账号已被人工验证/风控暂停，立即退出连接，不再标记为 connected 或启动后台任务
+                            from cookie_manager import manager as _cm_post_init
+                            if (_cm_post_init and not _cm_post_init.get_cookie_status(self.cookie_id)) or self._is_account_pause_status(getattr(self, 'last_token_refresh_status', None)):
+                                logger.warning(f"【{self.cookie_id}】WebSocket初始化完成后检测到账号已暂停/禁用，主动关闭连接并停止重连")
+                                try:
+                                    await websocket.close()
+                                except Exception:
+                                    pass
+                                break
 
                             # 初始化完成后才设置为已连接状态
                             self._set_connection_state(ConnectionState.CONNECTED, "初始化完成，连接就绪")
