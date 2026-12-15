@@ -8877,6 +8877,10 @@ class XianyuLive:
             logger.info(f"【{self.cookie_id}】开始使用{browser_mode}浏览器进行密码登录刷新Cookie...")
             logger.info(f"【{self.cookie_id}】使用账号: {username}")
             
+            # 记录需要延迟执行的任务停止原因：等待人工扫码期间不能立即取消当前任务，
+            # 否则扫码成功后拿到的新 Cookie 会因为接收协程已被 CancelledError 杀死而直接丢失。
+            deferred_manual_pause_reason = None
+
             # 创建一个通知回调包装函数，支持接收截图路径和验证链接
             async def notification_callback_wrapper(
                 message: str,
@@ -8935,8 +8939,10 @@ class XianyuLive:
                     verification_type=verification_type,
                 )
                 if should_pause_account:
-                    await self._request_stop_after_account_pause(
-                        f"检测到需要人工完成的{verification_type or 'manual_verification'}"
+                    nonlocal deferred_manual_pause_reason
+                    deferred_manual_pause_reason = f"检测到需要人工完成的{verification_type or 'manual_verification'}"
+                    logger.info(
+                        f"【{self.cookie_id}】已标记人工验证状态并发送通知，暂缓取消当前刷新协程以等待扫码结果回传"
                     )
             
             # 在单独的线程中运行同步的登录方法
@@ -9058,6 +9064,8 @@ class XianyuLive:
                 logger.warning(f"【{self.cookie_id}】密码登录失败，未获取到Cookie: {login_error}")
                 logger.warning(f"【{self.cookie_id}】已进入失败退避期: {backoff_reason}, {backoff_seconds}秒")
                 if protected:
+                    if deferred_manual_pause_reason:
+                        await self._request_stop_after_account_pause(deferred_manual_pause_reason)
                     return False
                 if refresh_risk_log_id:
                     self._update_risk_log(
@@ -9073,6 +9081,8 @@ class XianyuLive:
                             extra={**base_event_meta, 'backoff_reason': backoff_reason, 'backoff_seconds': backoff_seconds},
                         ),
                     )
+                if deferred_manual_pause_reason:
+                    await self._request_stop_after_account_pause(deferred_manual_pause_reason)
                 return False
 
         except Exception as refresh_e:
