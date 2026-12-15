@@ -2268,7 +2268,9 @@ class XianyuSliderStealth:
     def _resolve_account_persistent_profile_dir(self) -> str:
         profile_dir = str(getattr(self, "account_persistent_profile_dir", None) or "").strip()
         if not profile_dir:
-            profile_dir = os.path.join(os.getcwd(), 'browser_data', f'user_{self.pure_user_id}')
+            _data_root = os.path.join(os.getcwd(), 'data')
+            _browser_base = os.path.join(_data_root, 'browser_data') if os.path.isdir(_data_root) else os.path.join(os.getcwd(), 'browser_data')
+            profile_dir = os.path.join(_browser_base, f'user_{self.pure_user_id}')
         os.makedirs(profile_dir, exist_ok=True)
         return profile_dir
 
@@ -11542,7 +11544,9 @@ class XianyuSliderStealth:
             if force_clean_context:
                 logger.warning(f"【{self.pure_user_id}】刷新模式启用干净上下文，不复用历史浏览器会话")
             else:
-                user_data_dir = os.path.join(os.getcwd(), 'browser_data', f'user_{self.pure_user_id}')
+                _data_root = os.path.join(os.getcwd(), 'data')
+                _browser_base = os.path.join(_data_root, 'browser_data') if os.path.isdir(_data_root) else os.path.join(os.getcwd(), 'browser_data')
+                user_data_dir = os.path.join(_browser_base, f'user_{self.pure_user_id}')
                 os.makedirs(user_data_dir, exist_ok=True)
                 logger.info(f"【{self.pure_user_id}】使用用户数据目录: {user_data_dir}")
             

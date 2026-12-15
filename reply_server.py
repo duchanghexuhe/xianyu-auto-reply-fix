@@ -5849,7 +5849,7 @@ async def _execute_password_login(session_id: str, account_id: str, account: str
                     password=password,
                     show_browser=show_browser,
                     notification_callback=notification_callback,
-                    force_clean_context=is_refresh_mode
+                    force_clean_context=False
                 )
                 
                 if cookies_dict is None:

@@ -8956,7 +8956,7 @@ class XianyuLive:
                 password=password,
                 show_browser=show_browser,
                 notification_callback=notification_callback_wrapper,
-                force_clean_context=True,
+                force_clean_context=False,
             )
             
             if result:
