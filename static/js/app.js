@@ -7604,25 +7604,60 @@ const channelTypeConfigs = {
     },
     feishu: {
     title: '飞书通知',
-    description: '请设置飞书机器人Webhook URL，支持自定义机器人和群机器人',
+    description: '推荐点击下方「飞书扫码一键创建应用机器人」，支持直接私聊发送验证二维码图片；也可兼容填写旧群机器人 Webhook URL',
     icon: 'bi-chat-square-text-fill',
     color: 'warning',
     fields: [
         {
+        id: 'app_id',
+        label: '应用机器人 App ID（推荐扫码自动生成）',
+        type: 'text',
+        placeholder: 'cli_xxxxxxxxxx',
+        required: false,
+        help: '扫码创建飞书应用机器人后自动填入，支持直接发送二维码图片'
+        },
+        {
+        id: 'app_secret',
+        label: '应用机器人 App Secret',
+        type: 'password',
+        placeholder: '扫码创建后自动填入',
+        required: false,
+        help: '飞书自建应用的 App Secret'
+        },
+        {
+        id: 'receive_id',
+        label: '接收人 Open ID / 群 Chat ID',
+        type: 'text',
+        placeholder: 'ou_xxxxxxxxxx',
+        required: false,
+        help: '扫码创建后自动填入你本人的 Open ID（私聊推送）'
+        },
+        {
+        id: 'receive_id_type',
+        label: '接收 ID 类型',
+        type: 'select',
+        options: [
+            { value: 'open_id', text: '个人私聊 (open_id)' },
+            { value: 'chat_id', text: '群聊 (chat_id)' }
+        ],
+        required: false,
+        help: '扫码创建默认选择个人私聊 (open_id)'
+        },
+        {
         id: 'webhook_url',
-        label: '飞书机器人Webhook URL',
+        label: '飞书群机器人 Webhook URL（可选，兼容旧模式）',
         type: 'url',
         placeholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
-        required: true,
-        help: '飞书机器人的Webhook地址'
+        required: false,
+        help: '仅在不配置上方应用机器人时作为回退使用（Webhook 模式仅支持纯文本，无法发图）'
         },
         {
         id: 'secret',
-        label: '签名密钥（可选）',
+        label: 'Webhook 签名密钥（可选）',
         type: 'text',
         placeholder: '输入签名密钥',
         required: false,
-        help: '如果机器人开启了签名验证，请填写密钥'
+        help: '仅群机器人 Webhook 开启签名校验时填写'
         }
     ]
     },
@@ -7836,6 +7871,10 @@ function showAddChannelModal(type) {
     const fieldsContainer = document.getElementById('channelConfigFields');
     fieldsContainer.innerHTML = '';
 
+    if (type === 'feishu') {
+        fieldsContainer.insertAdjacentHTML('beforeend', generateFeishuQrRegistrationHtml('add_'));
+    }
+
     config.fields.forEach(field => {
     const fieldHtml = generateFieldHtml(field, 'add_');
     fieldsContainer.insertAdjacentHTML('beforeend', fieldHtml);
@@ -7844,6 +7883,124 @@ function showAddChannelModal(type) {
     // 显示模态框
     const modal = new bootstrap.Modal(document.getElementById('addChannelModal'));
     modal.show();
+}
+
+let _feishuAppRegPollTimer = null;
+let _feishuAppRegActiveId = null;
+
+function stopFeishuAppRegistrationPolling() {
+    if (_feishuAppRegPollTimer) {
+        clearInterval(_feishuAppRegPollTimer);
+        _feishuAppRegPollTimer = null;
+    }
+    _feishuAppRegActiveId = null;
+}
+
+function generateFeishuQrRegistrationHtml(prefix) {
+    return `
+    <div class="card border-warning mb-3" id="${prefix}feishuQrCard">
+        <div class="card-body py-3">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <div class="fw-semibold text-dark">
+                        <i class="bi bi-qr-code-scan text-warning me-1"></i>飞书扫码一键创建应用机器人（推荐）
+                    </div>
+                    <small class="text-muted">手机飞书扫码确认后自动创建并绑定机器人，后续遇到闲鱼验证会直接在飞书里发二维码图片。</small>
+                </div>
+                <button type="button" class="btn btn-sm btn-warning" id="${prefix}feishuQrStartBtn" onclick="startFeishuAppQrRegistration('${prefix}')">
+                    <i class="bi bi-qr-code me-1"></i>生成扫码二维码
+                </button>
+            </div>
+            <div id="${prefix}feishuQrBody" class="mt-3 text-center d-none">
+                <img id="${prefix}feishuQrImg" src="" alt="飞书扫码创建二维码" class="img-thumbnail mb-2" style="width:200px;height:200px;object-fit:contain;" />
+                <div id="${prefix}feishuQrStatus" class="small text-muted">请使用手机飞书扫一扫完成应用创建</div>
+            </div>
+        </div>
+    </div>
+    `;
+}
+
+async function startFeishuAppQrRegistration(prefix) {
+    stopFeishuAppRegistrationPolling();
+    const btn = document.getElementById(`${prefix}feishuQrStartBtn`);
+    const body = document.getElementById(`${prefix}feishuQrBody`);
+    const img = document.getElementById(`${prefix}feishuQrImg`);
+    const statusEl = document.getElementById(`${prefix}feishuQrStatus`);
+    if (!btn || !body || !img || !statusEl) return;
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>生成中...';
+    body.classList.remove('d-none');
+    statusEl.className = 'small text-muted';
+    statusEl.textContent = '正在向飞书请求扫码创建二维码...';
+
+    try {
+        const resp = await fetch('/api/feishu-app/registration', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${authToken}`
+            }
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+            throw new Error(data.detail || data.message || '生成二维码失败');
+        }
+
+        _feishuAppRegActiveId = data.id;
+        img.src = data.qr_image_base64;
+        statusEl.className = 'small text-primary';
+        statusEl.textContent = '请用手机飞书扫一扫，点击确认创建应用机器人...';
+
+        const intervalMs = Math.max(2500, (Number(data.interval_seconds) || 5) * 1000);
+        _feishuAppRegPollTimer = setInterval(async () => {
+            if (!_feishuAppRegActiveId) {
+                stopFeishuAppRegistrationPolling();
+                return;
+            }
+            try {
+                const pResp = await fetch(`/api/feishu-app/registration/${encodeURIComponent(_feishuAppRegActiveId)}`, {
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                });
+                const pData = await pResp.json();
+                if (!pResp.ok || !pData.ok) return;
+
+                if (pData.status === 'success') {
+                    stopFeishuAppRegistrationPolling();
+                    const appIdEl = document.getElementById(`${prefix}app_id`);
+                    const appSecretEl = document.getElementById(`${prefix}app_secret`);
+                    const receiveIdEl = document.getElementById(`${prefix}receive_id`);
+                    const receiveIdTypeEl = document.getElementById(`${prefix}receive_id_type`);
+                    if (appIdEl) appIdEl.value = pData.app_id || '';
+                    if (appSecretEl) appSecretEl.value = pData.app_secret || '';
+                    if (receiveIdEl) receiveIdEl.value = pData.receive_id || pData.open_id || '';
+                    if (receiveIdTypeEl) receiveIdTypeEl.value = pData.receive_id_type || 'open_id';
+
+                    statusEl.className = 'small text-success fw-semibold';
+                    statusEl.textContent = '✅ 创建成功并已自动填入凭据！请点击下方「保存」按钮使配置生效。';
+                    showToast('飞书应用机器人创建成功，请点击保存按钮生效', 'success');
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>重新生成';
+                } else if (pData.status && pData.status !== 'waiting') {
+                    stopFeishuAppRegistrationPolling();
+                    statusEl.className = 'small text-danger';
+                    statusEl.textContent = pData.message || '扫码创建未完成，请重试';
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>重新生成';
+                }
+            } catch (pollErr) {
+                console.warn('轮询飞书扫码状态失败:', pollErr);
+            }
+        }, intervalMs);
+    } catch (e) {
+        statusEl.className = 'small text-danger';
+        statusEl.textContent = `生成失败：${e.message || e}`;
+        showToast(`生成飞书二维码失败: ${e.message || e}`, 'danger');
+    } finally {
+        if (!_feishuAppRegPollTimer) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-qr-code me-1"></i>生成扫码二维码';
+        }
+    }
 }
 
 // 生成表单字段HTML
@@ -8159,6 +8316,10 @@ async function editNotificationChannel(channelId) {
     // 生成编辑字段
     const fieldsContainer = document.getElementById('editChannelConfigFields');
     fieldsContainer.innerHTML = '';
+
+    if (channelType === 'feishu') {
+        fieldsContainer.insertAdjacentHTML('beforeend', generateFeishuQrRegistrationHtml('edit_'));
+    }
 
     config.fields.forEach(field => {
         const fieldHtml = generateFieldHtml(field, 'edit_');

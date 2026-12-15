@@ -8020,6 +8020,41 @@ def delete_notification_channel(channel_id: int, current_user: Dict[str, Any] = 
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ------------------------- 飞书扫码创建应用机器人接口 -------------------------
+
+@app.post('/api/feishu-app/registration')
+async def start_feishu_app_registration(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """生成飞书扫码一键创建应用机器人二维码"""
+    from utils.feishu_app_registration import feishu_app_registration_manager
+    try:
+        result = await feishu_app_registration_manager.start()
+        return {'ok': True, **result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get('/api/feishu-app/registration/{reg_id}')
+async def check_feishu_app_registration(reg_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """轮询飞书扫码创建应用机器人状态"""
+    from utils.feishu_app_registration import feishu_app_registration_manager
+    try:
+        result = await feishu_app_registration_manager.check(reg_id)
+        return {'ok': True, **result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete('/api/feishu-app/registration/{reg_id}')
+async def cancel_feishu_app_registration(reg_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """取消飞书扫码创建应用机器人会话"""
+    from utils.feishu_app_registration import feishu_app_registration_manager
+    try:
+        result = await feishu_app_registration_manager.cancel(reg_id)
+        return {'ok': True, **result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ------------------------- 消息通知配置接口 -------------------------
 
 @app.get('/message-notifications')

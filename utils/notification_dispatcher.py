@@ -282,11 +282,179 @@ async def _send_dingtalk_notification(config_data: Dict[str, Any], message: str,
             return False
 
 
-async def _send_feishu_notification(config_data: Dict[str, Any], message: str, *, account_id: str = '') -> bool:
+_FEISHU_TENANT_TOKEN_CACHE: Dict[str, tuple] = {}
+
+
+async def _get_feishu_tenant_access_token(
+    session: aiohttp.ClientSession,
+    app_id: str,
+    app_secret: str,
+    *,
+    account_id: str = '',
+) -> Optional[str]:
+    cache_key = f"{app_id}:{hashlib.sha256(app_secret.encode('utf-8')).hexdigest()[:12]}"
+    cached = _FEISHU_TENANT_TOKEN_CACHE.get(cache_key)
+    now = time.time()
+    if cached and now < cached[1] - 300:
+        return cached[0]
+
+    url = 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal'
+    async with session.post(
+        url,
+        json={'app_id': app_id, 'app_secret': app_secret},
+        timeout=15,
+    ) as resp:
+        data = await resp.json(content_type=None)
+        if resp.status != 200 or int(data.get('code') or 0) != 0:
+            logger.warning(f"【{account_id}】获取飞书 tenant_access_token 失败: {data}")
+            return None
+        token = str(data.get('tenant_access_token') or '').strip()
+        expire = int(data.get('expire') or 7200)
+        if not token:
+            return None
+        _FEISHU_TENANT_TOKEN_CACHE[cache_key] = (token, now + expire)
+        return token
+
+
+def _strip_verification_url_for_image_push(message: str) -> str:
+    """当飞书应用机器人直接推送二维码图片时，去掉容易误导用户点击的 passport 验证链接行。"""
+    cleaned_lines = []
+    for line in str(message or '').splitlines():
+        if 'passport.goofish.com' in line or '验证链接:' in line or '验证链接：' in line:
+            continue
+        cleaned_lines.append(line)
+    text = '\n'.join(cleaned_lines).strip()
+    tip = '👇 请直接用手机闲鱼 APP 扫描下方二维码图片完成验证（无需打开任何链接）'
+    return f"{text}\n\n{tip}" if text else tip
+
+
+async def _upload_feishu_image(
+    session: aiohttp.ClientSession,
+    token: str,
+    image_path: str,
+    *,
+    account_id: str = '',
+) -> Optional[str]:
+    if not image_path or not os.path.exists(image_path):
+        return None
+    form = aiohttp.FormData()
+    form.add_field('image_type', 'message')
+    filename = os.path.basename(image_path)
+    content_type = 'image/png' if filename.lower().endswith('.png') else 'image/jpeg'
+    with open(image_path, 'rb') as fp:
+        image_bytes = fp.read()
+    form.add_field('image', image_bytes, filename=filename, content_type=content_type)
+
+    async with session.post(
+        'https://open.feishu.cn/open-apis/im/v1/images',
+        headers={'Authorization': f'Bearer {token}'},
+        data=form,
+        timeout=20,
+    ) as resp:
+        data = await resp.json(content_type=None)
+        if resp.status != 200 or int(data.get('code') or 0) != 0:
+            logger.warning(f"【{account_id}】上传飞书图片失败: HTTP {resp.status}, 响应: {data}")
+            return None
+        image_key = str((data.get('data') or {}).get('image_key') or '').strip()
+        return image_key or None
+
+
+async def _send_feishu_bot_message(
+    session: aiohttp.ClientSession,
+    token: str,
+    receive_id: str,
+    receive_id_type: str,
+    msg_type: str,
+    content_obj: Dict[str, Any],
+    *,
+    account_id: str = '',
+) -> bool:
+    url = f'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type={receive_id_type}'
+    payload = {
+        'receive_id': receive_id,
+        'msg_type': msg_type,
+        'content': json.dumps(content_obj, ensure_ascii=False),
+    }
+    async with session.post(
+        url,
+        headers={
+            'Authorization': f'Bearer {token}',
+            'Content-Type': 'application/json',
+        },
+        json=payload,
+        timeout=15,
+    ) as resp:
+        data = await resp.json(content_type=None)
+        if resp.status != 200 or int(data.get('code') or 0) != 0:
+            logger.warning(f"【{account_id}】飞书应用机器人发送({msg_type})失败: HTTP {resp.status}, 响应: {data}")
+            return False
+        return True
+
+
+async def _send_feishu_notification(
+    config_data: Dict[str, Any],
+    message: str,
+    *,
+    attachment_path: Optional[str] = None,
+    account_id: str = '',
+) -> bool:
+    app_id = str(config_data.get('app_id') or '').strip()
+    app_secret = str(config_data.get('app_secret') or '').strip()
+    receive_id = str(config_data.get('receive_id') or config_data.get('open_id') or '').strip()
+    receive_id_type = str(config_data.get('receive_id_type') or 'open_id').strip() or 'open_id'
+
+    # 优先使用扫码创建的飞书应用机器人模式（支持直接上传并发送二维码图片）
+    if app_id and app_secret and receive_id:
+        async with aiohttp.ClientSession() as session:
+            token = await _get_feishu_tenant_access_token(
+                session, app_id, app_secret, account_id=account_id
+            )
+            if not token:
+                return False
+
+            has_image = bool(attachment_path and os.path.exists(attachment_path))
+            text_to_send = _strip_verification_url_for_image_push(message) if has_image else message
+
+            text_ok = await _send_feishu_bot_message(
+                session,
+                token,
+                receive_id,
+                receive_id_type,
+                'text',
+                {'text': text_to_send},
+                account_id=account_id,
+            )
+
+            image_ok = False
+            if has_image:
+                image_key = await _upload_feishu_image(
+                    session, token, attachment_path, account_id=account_id
+                )
+                if image_key:
+                    image_ok = await _send_feishu_bot_message(
+                        session,
+                        token,
+                        receive_id,
+                        receive_id_type,
+                        'image',
+                        {'image_key': image_key},
+                        account_id=account_id,
+                    )
+                    if image_ok:
+                        logger.info(f"【{account_id}】飞书应用机器人二维码图片发送成功")
+                else:
+                    logger.warning(f"【{account_id}】飞书应用机器人二维码图片上传失败: {attachment_path}")
+
+            if text_ok or image_ok:
+                logger.info(f"【{account_id}】飞书应用机器人通知发送成功")
+                return True
+            return False
+
+    # 兼容原有飞书自定义群机器人 Webhook 模式
     webhook_url = config_data.get('webhook_url', '')
     secret = config_data.get('secret', '')
     if not webhook_url:
-        logger.warning(f"【{account_id}】飞书通知未配置webhook")
+        logger.warning(f"【{account_id}】飞书通知未配置应用机器人凭据或webhook")
         return False
 
     timestamp = str(int(time.time()))
@@ -503,7 +671,12 @@ async def send_channel_notification(channel_type: Any, config_data: Dict[str, An
     if normalized_type == 'dingtalk':
         return await _send_dingtalk_notification(config_data, message, title=title, account_id=account_id)
     if normalized_type == 'feishu':
-        return await _send_feishu_notification(config_data, message, account_id=account_id)
+        return await _send_feishu_notification(
+            config_data,
+            message,
+            attachment_path=attachment_path,
+            account_id=account_id,
+        )
     if normalized_type == 'bark':
         return await _send_bark_notification(config_data, message, title=title, account_id=account_id)
     if normalized_type == 'email':
