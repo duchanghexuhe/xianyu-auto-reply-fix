@@ -125,6 +125,10 @@ function showSection(sectionName) {
         activeMenuLink.classList.add('active');
     }
 
+    // 同步移动端顶部标题与底部导航高亮，并自动收起抽屉
+    syncMobileNavigation(sectionName, activeMenuLink);
+    closeSidebar();
+
     // 根据不同section加载对应数据
     switch(sectionName) {
     case 'dashboard':        // 【仪表盘菜单】
@@ -241,9 +245,49 @@ function getAuthToken() {
     return authToken || '';
 }
 
-// 移动端侧边栏切换
+// 同步移动端顶部栏标题与底部 Tab 状态
+function syncMobileNavigation(sectionName, activeMenuLink) {
+    const titleEl = document.getElementById('mobileTopbarTitle');
+    if (titleEl) {
+        const label = activeMenuLink?.querySelector('span')?.textContent?.trim();
+        if (label) {
+            titleEl.textContent = label;
+        }
+    }
+
+    const bottomItems = document.querySelectorAll('#mobileBottomNav .mobile-bottom-item');
+    if (bottomItems.length > 0) {
+        let matched = false;
+        bottomItems.forEach(item => {
+            const target = item.dataset.mobileSection;
+            const isMatch = target === sectionName;
+            item.classList.toggle('active', isMatch);
+            if (isMatch) matched = true;
+        });
+        if (!matched) {
+            const moreBtn = document.querySelector('#mobileBottomNav .mobile-bottom-item[data-mobile-section="more"]');
+            if (moreBtn) moreBtn.classList.add('active');
+        }
+    }
+}
+
+// 移动端侧边栏切换与关闭
 function toggleSidebar() {
-    document.getElementById('sidebar').classList.toggle('show');
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebarBackdrop');
+    if (!sidebar) return;
+    const willShow = !sidebar.classList.contains('show');
+    sidebar.classList.toggle('show', willShow);
+    if (backdrop) {
+        backdrop.classList.toggle('show', willShow);
+    }
+}
+
+function closeSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebarBackdrop');
+    if (sidebar) sidebar.classList.remove('show');
+    if (backdrop) backdrop.classList.remove('show');
 }
 
 // 侧边栏折叠切换
@@ -278,21 +322,43 @@ function isSystemDarkMode() {
     return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-// 更新主题图标
+// 更新主题图标（侧边栏 + 移动端顶栏 + 系统设置外观卡片）
 function updateDarkModeIcon(mode) {
-    const icon = document.getElementById('darkModeIcon');
-    if (!icon) return;
+    ['darkModeIcon', 'mobileDarkModeIcon'].forEach(id => {
+        const icon = document.getElementById(id);
+        if (!icon) return;
+        icon.classList.remove('bi-moon-fill', 'bi-sun-fill', 'bi-circle-half');
+        if (mode === 'auto') {
+            icon.classList.add('bi-circle-half');
+        } else if (mode === 'dark') {
+            icon.classList.add('bi-sun-fill');
+        } else {
+            icon.classList.add('bi-moon-fill');
+        }
+    });
 
-    // 清除所有可能的图标类
-    icon.classList.remove('bi-moon-fill', 'bi-sun-fill', 'bi-circle-half');
+    document.querySelectorAll('.appearance-mode-btn').forEach(btn => {
+        const isCurrent = btn.dataset.mode === mode;
+        btn.classList.toggle('btn-primary', isCurrent);
+        btn.classList.toggle('btn-outline-secondary', !isCurrent);
+        const check = btn.querySelector('.appearance-check');
+        if (check) {
+            check.classList.toggle('d-none', !isCurrent);
+        }
+    });
+}
 
-    if (mode === 'auto') {
-        icon.classList.add('bi-circle-half');
-    } else if (mode === 'dark') {
-        icon.classList.add('bi-sun-fill');
-    } else {
-        icon.classList.add('bi-moon-fill');
-    }
+// 直接设置暗色模式（用于系统设置外观模式卡片）
+function setDarkMode(mode) {
+    if (!['light', 'dark', 'auto'].includes(mode)) return;
+    localStorage.setItem('darkMode', mode);
+    applyDarkMode(mode);
+    const modeNames = {
+        'light': '浅色素雅模式',
+        'dark': '深色炭灰模式',
+        'auto': '跟随系统'
+    };
+    showToast(`已切换至${modeNames[mode]}`, 'info');
 }
 
 // 应用主题
@@ -6802,12 +6868,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.addEventListener('click', function(e) {
     const sidebar = document.getElementById('sidebar');
     const toggle = document.querySelector('.mobile-toggle');
+    const moreBtn = document.querySelector('#mobileBottomNav .mobile-bottom-item[data-mobile-section="more"]');
 
     if (window.innerWidth <= 768 &&
+        sidebar &&
         !sidebar.contains(e.target) &&
-        !toggle.contains(e.target) &&
+        (!toggle || !toggle.contains(e.target)) &&
+        (!moreBtn || !moreBtn.contains(e.target)) &&
         sidebar.classList.contains('show')) {
-        sidebar.classList.remove('show');
+        closeSidebar();
     }
     });
 });
@@ -10499,42 +10568,18 @@ async function loadUserSettings() {
         });
 
         if (response.ok) {
-            const settings = await response.json();
-
-            // 设置主题颜色
-            if (settings.theme_color && settings.theme_color.value) {
-                const color = settings.theme_color.value;
-                const picker = document.getElementById('themeColorPicker');
-                const hex = document.getElementById('themeColorHex');
-                if (picker) picker.value = color;
-                if (hex) hex.value = color;
-                applyThemeColor(color);
-                updatePresetSelection(color);
-            } else {
-                localStorage.removeItem('themeColor');
-            }
+            await response.json();
+            // 全站已统一锁定为简洁素雅冷灰配色，清理历史自定义主题色缓存
+            localStorage.removeItem('themeColor');
         }
     } catch (error) {
         console.error('加载用户设置失败:', error);
     }
 }
 
-// 应用主题颜色（支持任意十六进制颜色）
-function applyThemeColor(color) {
-    if (!color || !color.startsWith('#')) return;
-
-    document.documentElement.style.setProperty('--primary-color', color);
-
-    // 计算hover颜色（稍微深一点）
-    const hoverColor = adjustBrightness(color, -20);
-    document.documentElement.style.setProperty('--primary-hover', hoverColor);
-
-    // 计算浅色版本（用于某些UI元素）
-    const lightColor = adjustBrightness(color, 40);
-    document.documentElement.style.setProperty('--primary-light', lightColor);
-
-    // 缓存主题色，供页面首次渲染前预应用，避免刷新闪回默认蓝色
-    localStorage.setItem('themeColor', color);
+// 已锁定统一素雅配色，保留空函数兼容旧调用
+function applyThemeColor() {
+    localStorage.removeItem('themeColor');
 }
 
 // 调整颜色亮度

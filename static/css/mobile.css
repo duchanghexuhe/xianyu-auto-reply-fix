@@ -1,0 +1,228 @@
+/* ================================
+   移动端与平板端深度适配（<= 992px / <= 768px / <= 480px）
+   ================================ */
+
+/* 防止任意子元素撑破视口产生横向滚动 */
+.main-content,
+.content-section,
+.content-body {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 表格横向滚动体验优化 */
+.table-responsive {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+@media (max-width: 992px) {
+  .content-header {
+    padding: 1rem 1.25rem;
+  }
+
+  .content-body {
+    padding: 1.15rem 1.25rem;
+  }
+
+  .dashboard-header-shell {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 0.75rem;
+  }
+
+  .version-info {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 768px) {
+  /* 页面标题栏与操作按钮组自动换行 */
+  .content-header .d-flex.justify-content-between {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 0.65rem;
+  }
+
+  .content-header .d-flex.justify-content-between > .d-flex,
+  .content-header .d-flex.gap-2,
+  .content-header .version-info {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0.45rem !important;
+  }
+
+  .content-header p {
+    font-size: 0.78rem;
+  }
+
+  /* 仪表盘头部与公告槽位 */
+  .dashboard-header-main {
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 0.6rem;
+  }
+
+  .dashboard-announcement-slot {
+    width: 100%;
+  }
+
+  .dashboard-announcement-card {
+    padding: 0.7rem 0.85rem !important;
+  }
+
+  /* 仪表盘指标网格与时间筛选器 */
+  .sales-period-buttons {
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .date-range-picker {
+    position: static !important;
+    width: 100% !important;
+    margin-top: 0.5rem;
+  }
+
+  .order-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.65rem !important;
+  }
+
+  .order-kpi-item-featured {
+    grid-column: 1 / -1 !important;
+  }
+
+  /* 卡片头部工具栏适配 */
+  .card-header.d-flex,
+  .card-header .d-flex {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  /* 筛选行与工具栏自适应 */
+  .row.g-3,
+  .row.g-2 {
+    --bs-gutter-x: 0.7rem;
+    --bs-gutter-y: 0.7rem;
+  }
+
+  /* 表格移动端紧凑呈现 */
+  .table th,
+  .table td {
+    padding: 0.55rem 0.65rem;
+    font-size: 0.8rem;
+  }
+
+  .table td .btn-sm {
+    padding: 0.24rem 0.5rem;
+    font-size: 0.75rem;
+  }
+
+  /* 表单控件移动端舒适触控（避免 iOS 缩放） */
+  .form-control,
+  .form-select {
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  .form-control-sm,
+  .form-select-sm {
+    font-size: 14px;
+    min-height: 34px;
+  }
+
+  /* 标签页横向滑动不折行挤压 */
+  .content-body .nav-tabs,
+  .log-center-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .content-body .nav-tabs::-webkit-scrollbar,
+  .log-center-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .content-body .nav-tabs .nav-item,
+  .log-center-tabs .nav-item {
+    flex-shrink: 0;
+  }
+
+  /* 弹窗移动端优化（贴近原生弹层体验） */
+  .modal-dialog {
+    margin: 0.5rem;
+    max-width: calc(100vw - 1rem);
+  }
+
+  .modal-dialog-scrollable .modal-content {
+    max-height: calc(100dvh - 1rem);
+  }
+
+  .modal-header {
+    padding: 0.85rem 1rem;
+  }
+
+  .modal-body {
+    padding: 0.95rem 1rem;
+  }
+
+  .modal-footer {
+    padding: 0.75rem 1rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .modal-footer > .btn {
+    flex: 1 1 auto;
+    min-width: 96px;
+  }
+
+  /* 账号选择器与关键词管理区 */
+  .account-selector {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.75rem !important;
+    padding: 0.9rem !important;
+  }
+
+  .keyword-input-row,
+  .keyword-actions {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+
+  /* 分页栏居中换行 */
+  .pagination {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  /* 按钮组不强行撑宽 */
+  .d-flex.gap-2 {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .content-body {
+    padding: 0.75rem 0.75rem 1.15rem;
+  }
+
+  .order-kpi-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .mobile-bottom-item {
+    font-size: 0.64rem;
+  }
+
+  .mobile-bottom-item i {
+    font-size: 1.05rem;
+  }
+}

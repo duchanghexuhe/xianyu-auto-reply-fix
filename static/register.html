@@ -7,161 +7,199 @@
     <link rel="icon" type="image/png" href="/static/favicon.png">
     <link rel="stylesheet" href="/static/lib/bootstrap/bootstrap.min.css">
     <link rel="stylesheet" href="/static/lib/bootstrap-icons/bootstrap-icons.css">
+    <script>
+      (function() {
+        var mode = localStorage.getItem('darkMode') || 'light';
+        var isDark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (isDark) document.documentElement.setAttribute('data-theme', 'dark');
+      })();
+    </script>
     <style>
+        :root {
+            --primary-color: #18181b;
+            --primary-hover: #27272a;
+            --primary-fg: #ffffff;
+            --accent-color: #3b5bdb;
+            --accent-soft: rgba(59, 91, 219, 0.1);
+            --bg-color: #f7f8fa;
+            --card-bg: #ffffff;
+            --subtle-bg: #f1f3f5;
+            --text-color: #111827;
+            --text-secondary: #6b7280;
+            --border-color: #e5e7eb;
+            --input-border: #d8dce2;
+        }
+        [data-theme="dark"] {
+            --primary-color: #f4f4f5;
+            --primary-hover: #e4e4e7;
+            --primary-fg: #111317;
+            --accent-color: #748ffc;
+            --accent-soft: rgba(116, 143, 252, 0.15);
+            --bg-color: #0e1013;
+            --card-bg: #15181c;
+            --subtle-bg: #1c2026;
+            --text-color: #f3f4f6;
+            --text-secondary: #9ca3af;
+            --border-color: #262b33;
+            --input-border: #2e343e;
+            color-scheme: dark;
+        }
         body {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+            background: var(--bg-color);
+            color: var(--text-color);
             min-height: 100vh;
+            min-height: 100dvh;
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 10px;
+            padding: 18px 14px;
+            -webkit-font-smoothing: antialiased;
         }
         .register-container {
-            background: white;
-            border-radius: 12px;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 14px;
+            box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
             overflow: hidden;
             max-width: 420px;
             width: 100%;
-            max-height: 95vh;
+            max-height: 94dvh;
             overflow-y: auto;
         }
         .register-header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 1.2rem;
+            background: var(--card-bg);
+            color: var(--text-color);
+            border-bottom: 1px solid var(--border-color);
+            padding: 1.35rem 1.5rem 1.05rem;
             text-align: center;
         }
         .register-header h2 {
-            margin-bottom: 0.3rem;
-            font-size: 1.4rem;
+            margin-bottom: 0.25rem;
+            font-size: 1.25rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
         }
         .register-header p {
             margin-bottom: 0;
-            font-size: 0.85rem;
+            font-size: 0.84rem;
+            color: var(--text-secondary);
         }
         .register-body {
-            padding: 1.2rem;
+            padding: 1.35rem 1.5rem 1.5rem;
         }
         .form-control {
             border-radius: 8px;
-            border: 1px solid #e9ecef;
-            padding: 8px 12px;
-            transition: all 0.3s ease;
+            border: 1px solid var(--input-border);
+            background: var(--card-bg);
+            color: var(--text-color);
+            padding: 9px 12px;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
             font-size: 0.9rem;
         }
         .form-control:focus {
-            border-color: #667eea;
-            box-shadow: 0 0 0 0.15rem rgba(102, 126, 234, 0.2);
+            background: var(--card-bg);
+            color: var(--text-color);
+            border-color: var(--accent-color);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+        }
+        .form-control::placeholder {
+            color: var(--text-secondary);
         }
         .btn-register {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            border: none;
+            background: var(--primary-color);
+            color: var(--primary-fg);
+            border: 1px solid var(--primary-color);
             border-radius: 8px;
             padding: 10px;
             font-weight: 600;
-            transition: all 0.3s ease;
+            transition: background-color 0.15s ease;
             font-size: 0.9rem;
         }
-        .btn-register:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+        .btn-register:hover,
+        .btn-register:focus {
+            background: var(--primary-hover);
+            color: var(--primary-fg);
+            transform: none;
+            box-shadow: none;
         }
         .btn-code {
-            border-radius: 8px;
-            border: 1px solid #667eea;
-            color: #667eea;
-            font-weight: 600;
-            transition: all 0.3s ease;
+            border-radius: 0 8px 8px 0;
+            border: 1px solid var(--input-border);
+            background: var(--subtle-bg);
+            color: var(--text-color);
+            font-weight: 500;
+            transition: background-color 0.15s ease;
             padding: 8px 12px;
-            font-size: 0.85rem;
+            font-size: 0.84rem;
         }
         .btn-code:hover {
-            background: #667eea;
-            color: white;
+            background: var(--border-color);
+            color: var(--text-color);
         }
         .btn-code:disabled {
-            opacity: 0.6;
+            opacity: 0.55;
             cursor: not-allowed;
         }
         .login-link {
             text-align: center;
-            margin-top: 0.8rem;
+            margin-top: 1rem;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
         }
         .login-link a {
-            color: #667eea;
+            color: var(--accent-color);
             text-decoration: none;
             font-weight: 600;
-            font-size: 0.9rem;
+            font-size: 0.85rem;
         }
         .login-link a:hover {
             text-decoration: underline;
         }
         .alert {
             border-radius: 8px;
-            border: none;
-            padding: 0.6rem 1rem;
-            font-size: 0.85rem;
+            border: 1px solid var(--border-color);
+            padding: 0.65rem 0.9rem;
+            font-size: 0.84rem;
         }
         .input-group {
-            margin-bottom: 0.8rem;
+            margin-bottom: 0.75rem;
         }
         .countdown {
-            color: #6c757d;
-            font-size: 0.8rem;
+            color: var(--text-secondary);
+            font-size: 0.78rem;
         }
         .mb-3 {
-            margin-bottom: 0.8rem !important;
+            margin-bottom: 0.85rem !important;
         }
         .form-label {
             margin-bottom: 0.3rem;
-            font-weight: 600;
-            font-size: 0.85rem;
-            color: #495057;
+            font-weight: 500;
+            font-size: 0.83rem;
+            color: var(--text-color);
         }
         .form-text {
-            margin-top: 0.2rem;
-            font-size: 0.75rem;
+            margin-top: 0.25rem;
+            font-size: 0.76rem;
+            color: var(--text-secondary);
         }
         .captcha-container img {
-            height: 32px !important;
-        }
-
-        /* 响应式优化 */
-        @media (max-height: 700px) {
-            .register-header {
-                padding: 1rem;
-            }
-            .register-header h2 {
-                font-size: 1.2rem;
-                margin-bottom: 0.2rem;
-            }
-            .register-header p {
-                font-size: 0.8rem;
-            }
-            .register-body {
-                padding: 1rem;
-            }
-            .mb-3 {
-                margin-bottom: 0.6rem !important;
-            }
-            .form-control {
-                padding: 6px 10px;
-            }
-            .btn-code {
-                padding: 6px 10px;
-                font-size: 0.8rem;
-            }
+            height: 36px !important;
+            border-color: var(--input-border) !important;
         }
 
         @media (max-width: 480px) {
-            .register-container {
-                margin: 5px;
-                max-width: none;
+            body {
+                padding: 12px 10px;
             }
-            .row.g-2 > * {
-                padding-left: 0.25rem;
-                padding-right: 0.25rem;
+            .register-header {
+                padding: 1.15rem 1.15rem 0.9rem;
+            }
+            .register-body {
+                padding: 1.15rem;
+            }
+            .form-control {
+                font-size: 16px;
             }
         }
     </style>

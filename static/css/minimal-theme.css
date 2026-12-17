@@ -1,0 +1,386 @@
+/* ================================
+   极简冷灰现代主题统一层（覆写各业务模块冗余渐变与重色块）
+   ================================ */
+
+/* ---- 仪表盘 ---- */
+.dashboard-announcement-card,
+.dashboard-announcement-card.is-warning,
+.dashboard-announcement-history-modal-body,
+.version-pill,
+.sponsor-pill,
+.dashboard-hot-update-group,
+.stat-card,
+.stat-card-primary,
+.stat-card-success,
+.stat-card-warning,
+.stat-card-info,
+.dashboard-account-metric,
+.dashboard-account-metric.is-on,
+.dashboard-account-metric.is-info,
+.dashboard-account-metric.is-warn,
+.order-kpi-item-featured,
+.sales-period-buttons,
+.date-range-picker {
+  background: var(--card-bg) !important;
+  border: 1px solid var(--border-color) !important;
+  box-shadow: var(--shadow-xs) !important;
+  color: var(--text-color);
+}
+
+.dashboard-announcement-card {
+  border-radius: var(--radius-lg) !important;
+}
+
+.dashboard-announcement-card.is-warning {
+  border-left: 3px solid var(--warning-color) !important;
+}
+
+.dashboard-announcement-history-modal-header {
+  background: var(--modal-bg) !important;
+  color: var(--text-color) !important;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+.version-pill,
+.sponsor-pill,
+.dashboard-hot-update-group {
+  min-height: 34px !important;
+  border-radius: var(--radius-md) !important;
+  color: var(--text-secondary) !important;
+  font-size: 0.8rem !important;
+}
+
+.sponsor-pill {
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+  padding: 0 !important;
+}
+
+.version-pill:hover,
+.sponsor-pill:hover,
+.dashboard-hot-update-group:hover {
+  background: var(--bg-subtle) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text-color) !important;
+}
+
+.dashboard-hot-update-group.has-update {
+  background: var(--warning-soft) !important;
+  border-color: color-mix(in srgb, var(--warning-color) 35%, var(--border-color)) !important;
+  color: var(--warning-color) !important;
+}
+
+.stat-card {
+  border-radius: var(--radius-lg) !important;
+  transition: border-color 0.15s ease !important;
+}
+
+.stat-card:hover {
+  transform: none !important;
+  border-color: var(--border-strong) !important;
+}
+
+.stat-card .stat-value,
+.stat-card .stat-number,
+.order-kpi-value,
+.dashboard-account-metric-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text-color);
+}
+
+.stat-card-primary {
+  border-top: 2px solid var(--primary-color) !important;
+}
+
+.stat-card-success {
+  border-top: 2px solid var(--success-color) !important;
+}
+
+.stat-card-warning {
+  border-top: 2px solid var(--warning-color) !important;
+}
+
+.stat-card-info {
+  border-top: 2px solid var(--accent-color) !important;
+}
+
+.sales-period-buttons {
+  border-radius: var(--radius-md) !important;
+  padding: 3px !important;
+}
+
+.sales-period-button {
+  border-radius: var(--radius-sm) !important;
+  color: var(--text-secondary) !important;
+  font-size: 0.8rem !important;
+}
+
+.sales-period-button.is-active,
+.time-range-selector.is-open .sales-period-button[data-period="custom"] {
+  background: var(--sidebar-active-bg) !important;
+  color: var(--text-color) !important;
+  font-weight: 600;
+  box-shadow: none !important;
+}
+
+.dashboard-account-metric.is-on {
+  border-left: 3px solid var(--success-color) !important;
+}
+
+.dashboard-account-metric.is-info {
+  border-left: 3px solid var(--accent-color) !important;
+}
+
+.dashboard-account-metric.is-warn {
+  border-left: 3px solid var(--warning-color) !important;
+}
+
+/* ---- 账号管理 ---- */
+.accounts-alert-banner,
+.account-warning-banner {
+  background: var(--danger-soft) !important;
+  border: 1px solid color-mix(in srgb, var(--danger-color) 28%, var(--border-color)) !important;
+  border-radius: var(--radius-md) !important;
+}
+
+.btn-qr-login,
+.btn-add-account {
+  background: var(--primary-color) !important;
+  border: 1px solid var(--primary-color) !important;
+  color: var(--primary-fg) !important;
+  box-shadow: none !important;
+}
+
+.btn-qr-login:hover,
+.btn-add-account:hover {
+  background: var(--primary-hover) !important;
+  border-color: var(--primary-hover) !important;
+  transform: none !important;
+}
+
+/* ---- 关键词 / 自动回复 ---- */
+.keyword-header {
+  background: var(--card-bg) !important;
+  color: var(--text-color) !important;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+.keyword-header h3,
+.keyword-header p,
+.keyword-header small {
+  color: var(--text-color) !important;
+}
+
+.keyword-header p,
+.keyword-header small {
+  color: var(--text-secondary) !important;
+}
+
+.keyword-container,
+.keyword-input-area,
+.account-selector,
+.keyword-group-card {
+  background: var(--card-bg) !important;
+  border: 1px solid var(--border-color) !important;
+  border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-xs) !important;
+}
+
+.keyword-group-header {
+  background: var(--bg-subtle) !important;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+.selector-icon {
+  background: var(--bg-subtle) !important;
+  border: 1px solid var(--border-color) !important;
+  color: var(--text-color) !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: none !important;
+}
+
+.add-btn,
+.quick-add-btn,
+.reply-save-btn {
+  background: var(--primary-color) !important;
+  color: var(--primary-fg) !important;
+  border: 1px solid var(--primary-color) !important;
+  box-shadow: none !important;
+}
+
+.add-btn:hover,
+.quick-add-btn:hover,
+.reply-save-btn:hover {
+  background: var(--primary-hover) !important;
+  transform: none !important;
+}
+
+.btn-image {
+  background: var(--bg-subtle) !important;
+  color: var(--text-color) !important;
+  border: 1px solid var(--border-strong) !important;
+}
+
+.btn-image:hover {
+  background: var(--bg-muted) !important;
+  color: var(--text-color) !important;
+}
+
+.keyword-tag,
+.keyword-count-badge {
+  background: var(--sidebar-active-bg) !important;
+  color: var(--text-color) !important;
+  border: 1px solid var(--border-color) !important;
+  box-shadow: none !important;
+}
+
+.keyword-chip {
+  background: var(--bg-subtle) !important;
+  color: var(--text-color) !important;
+  border: 1px solid var(--border-color) !important;
+}
+
+.item-chip {
+  background: var(--accent-soft) !important;
+  color: var(--accent-color) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 24%, var(--border-color)) !important;
+}
+
+.input-field select[multiple] option:checked {
+  background: var(--accent-color) !important;
+  color: #ffffff !important;
+}
+
+/* ---- 日志与风控日志 ---- */
+.log-center-tabs .nav-link.active {
+  background: var(--primary-color) !important;
+  color: var(--primary-fg) !important;
+  box-shadow: none !important;
+}
+
+.task-log-stat-card,
+.risk-tool-card,
+.risk-slider-stats-panel,
+.risk-log-filter-panel {
+  background: var(--card-bg) !important;
+  border: 1px solid var(--border-color) !important;
+  border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-xs) !important;
+}
+
+.risk-tool-card::before {
+  background: var(--border-strong) !important;
+  height: 2px !important;
+}
+
+/* ---- 管理后台统计卡片 ---- */
+.data-stats,
+.stats-card-primary,
+.stats-card-info,
+.stats-card-success,
+.stats-card-warning {
+  background: var(--card-bg) !important;
+  color: var(--text-color) !important;
+  border: 1px solid var(--border-color) !important;
+  border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-xs) !important;
+}
+
+.stats-card-primary {
+  border-left: 3px solid var(--primary-color) !important;
+}
+
+.stats-card-info {
+  border-left: 3px solid var(--accent-color) !important;
+}
+
+.stats-card-success {
+  border-left: 3px solid var(--success-color) !important;
+}
+
+.stats-card-warning {
+  border-left: 3px solid var(--warning-color) !important;
+}
+
+.data-stats *,
+.stats-card-primary *,
+.stats-card-info *,
+.stats-card-success *,
+.stats-card-warning * {
+  color: inherit;
+}
+
+.data-stats .text-white-50,
+.stats-card-primary .text-white-50,
+.stats-card-info .text-white-50,
+.stats-card-success .text-white-50,
+.stats-card-warning .text-white-50 {
+  color: var(--text-secondary) !important;
+}
+
+/* ---- Bootstrap 常见高饱和色柔化 ---- */
+.bg-primary {
+  background-color: var(--primary-color) !important;
+  color: var(--primary-fg) !important;
+}
+
+.text-primary {
+  color: var(--accent-color) !important;
+}
+
+.badge.bg-primary {
+  background-color: var(--sidebar-active-bg) !important;
+  color: var(--text-color) !important;
+  border: 1px solid var(--border-color);
+}
+
+.badge.bg-secondary {
+  background-color: var(--bg-subtle) !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid var(--border-color);
+}
+
+.badge.bg-success {
+  background-color: var(--success-soft) !important;
+  color: var(--success-color) !important;
+}
+
+.badge.bg-danger {
+  background-color: var(--danger-soft) !important;
+  color: var(--danger-color) !important;
+}
+
+.badge.bg-warning {
+  background-color: var(--warning-soft) !important;
+  color: var(--warning-color) !important;
+}
+
+.badge.bg-info {
+  background-color: var(--info-soft) !important;
+  color: var(--info-color) !important;
+}
+
+/* 卡片头部自带 bg-* 类时统一保持素雅白底/深炭底 */
+.card-header.bg-primary,
+.card-header.bg-info,
+.card-header.bg-success,
+.card-header.bg-warning,
+.card-header.bg-dark {
+  background-color: var(--card-bg) !important;
+  color: var(--text-color) !important;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+.card-header.bg-primary .text-white,
+.card-header.bg-info .text-white,
+.card-header.bg-success .text-white {
+  color: var(--text-color) !important;
+}
+
+/* 商品图片占位 */
+.item-image-placeholder,
+.item-card-img {
+  background: var(--bg-subtle) !important;
+}
