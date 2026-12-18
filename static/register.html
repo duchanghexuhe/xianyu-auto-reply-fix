@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>用户注册 - 闲鱼管理系统</title>
-    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
     <link rel="stylesheet" href="/static/lib/bootstrap/bootstrap.min.css">
     <link rel="stylesheet" href="/static/lib/bootstrap-icons/bootstrap-icons.css">
     <script>
@@ -190,7 +190,8 @@
 
         @media (max-width: 480px) {
             body {
-                padding: 12px 10px;
+                min-height: 100dvh;
+                padding: max(12px, env(safe-area-inset-top, 12px)) 10px max(18px, env(safe-area-inset-bottom, 18px));
             }
             .register-header {
                 padding: 1.15rem 1.15rem 0.9rem;
@@ -200,6 +201,10 @@
             }
             .form-control {
                 font-size: 16px;
+                min-height: 44px;
+            }
+            .btn-register {
+                min-height: 44px;
             }
         }
     </style>

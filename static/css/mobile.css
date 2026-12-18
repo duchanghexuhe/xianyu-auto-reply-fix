@@ -1,19 +1,39 @@
 /* ================================
-   移动端与平板端深度适配（<= 992px / <= 768px / <= 480px）
+   移动端与平板端深度适配（<= 1200px / <= 992px / <= 768px / <= 480px）
    ================================ */
 
 /* 防止任意子元素撑破视口产生横向滚动 */
 .main-content,
 .content-section,
-.content-body {
+.content-body,
+.card,
+.card-body {
   min-width: 0;
   max-width: 100%;
+}
+
+/* 移动端在线客服切换栏默认隐藏（仅 <= 768px 显示） */
+.chat-mobile-tabs {
+  display: none;
 }
 
 /* 表格横向滚动体验优化 */
 .table-responsive {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
+  border-radius: var(--radius-md);
+}
+
+/* 移动端抽屉打开时锁定背景滚动 */
+body.mobile-drawer-open {
+  overflow: hidden;
+  touch-action: none;
+}
+
+@media (max-width: 1200px) {
+  .account-add-methods-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 992px) {
@@ -34,9 +54,46 @@
   .version-info {
     flex-wrap: wrap;
   }
+
+  .account-add-methods-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 768px) {
+  /* 移动端抽屉导航舒适触控高度 */
+  .sidebar .nav-link {
+    min-height: 42px;
+    padding: 0.6rem 0.85rem;
+    font-size: 0.88rem;
+  }
+
+  /* 移动端底部导航栏精致激活态与反馈 */
+  .mobile-bottom-item {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    transition: color 0.15s ease, transform 0.12s ease;
+  }
+
+  .mobile-bottom-item:active {
+    transform: scale(0.95);
+  }
+
+  .mobile-bottom-item.active::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    width: 24px;
+    height: 2.5px;
+    border-radius: 0 0 999px 999px;
+    background: var(--accent-color);
+  }
+
   /* 页面标题栏与操作按钮组自动换行 */
   .content-header .d-flex.justify-content-between {
     flex-direction: column;
@@ -56,6 +113,28 @@
     font-size: 0.78rem;
   }
 
+  /* 添加账号方式：主按钮通栏 + 4个次要方式 2x2 网格 */
+  .account-add-methods-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+
+  .account-add-methods-grid > .qr-login-btn {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    gap: 0.5rem;
+    padding: 0.8rem 1rem;
+  }
+
+  .account-add-methods-grid > .btn {
+    padding: 0.72rem 0.6rem;
+    font-size: 0.82rem;
+  }
+
+  .account-add-methods-grid > .btn small {
+    font-size: 0.7rem;
+  }
+
   /* 仪表盘头部与公告槽位 */
   .dashboard-header-main {
     width: 100%;
@@ -72,17 +151,43 @@
     padding: 0.7rem 0.85rem !important;
   }
 
-  /* 仪表盘指标网格与时间筛选器 */
+  /* 仪表盘指标网格、图表与时间筛选器 */
+  .dashboard-stats,
+  .sales-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.65rem !important;
+  }
+
+  .dashboard-account-main-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.5rem !important;
+  }
+
+  .chart-container {
+    height: 220px !important;
+  }
+
   .sales-period-buttons {
     flex-wrap: wrap;
     width: 100%;
     justify-content: space-between;
   }
 
+  .sales-period-button {
+    flex: 1 1 auto;
+    text-align: center;
+    padding: 0.35rem 0.45rem !important;
+  }
+
   .date-range-picker {
     position: static !important;
     width: 100% !important;
     margin-top: 0.5rem;
+  }
+
+  .date-range-fields {
+    grid-template-columns: 1fr !important;
+    gap: 0.45rem !important;
   }
 
   .order-kpi-grid {
@@ -94,33 +199,77 @@
     grid-column: 1 / -1 !important;
   }
 
-  /* 卡片头部工具栏适配 */
+  /* 卡片头部工具栏与响应式搜索框 */
+  .card-header {
+    padding: 0.75rem 0.9rem;
+  }
+
+  .card-body {
+    padding: 0.85rem 0.9rem;
+  }
+
   .card-header.d-flex,
   .card-header .d-flex {
     flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: 0.5rem !important;
+  }
+
+  .card-header .d-flex.align-items-center.gap-3 {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 0.5rem !important;
+  }
+
+  .card-header h5 {
+    font-size: 0.92rem;
+    line-height: 1.4;
+  }
+
+  .search-input-responsive {
+    width: 100% !important;
   }
 
   /* 筛选行与工具栏自适应 */
   .row.g-3,
   .row.g-2 {
-    --bs-gutter-x: 0.7rem;
-    --bs-gutter-y: 0.7rem;
+    --bs-gutter-x: 0.65rem;
+    --bs-gutter-y: 0.65rem;
   }
 
-  /* 表格移动端紧凑呈现 */
+  /* 表格移动端紧凑呈现与防撑破 */
+  .table {
+    font-size: 0.8rem;
+    margin-bottom: 0;
+  }
+
   .table th,
   .table td {
-    padding: 0.55rem 0.65rem;
-    font-size: 0.8rem;
+    padding: 0.5rem 0.6rem;
+    font-size: 0.78rem;
+    vertical-align: middle;
+  }
+
+  .table th {
+    white-space: nowrap;
+  }
+
+  .cookie-actions-col {
+    min-width: 185px;
   }
 
   .table td .btn-sm {
-    padding: 0.24rem 0.5rem;
-    font-size: 0.75rem;
+    padding: 0.28rem 0.52rem;
+    font-size: 0.74rem;
+    min-height: 30px;
   }
 
-  /* 表单控件移动端舒适触控（避免 iOS 缩放） */
+  .table td .btn-group {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  /* 表单控件移动端舒适触控（避免 iOS 自动放大） */
   .form-control,
   .form-select {
     font-size: 16px;
@@ -130,7 +279,15 @@
   .form-control-sm,
   .form-select-sm {
     font-size: 14px;
-    min-height: 34px;
+    min-height: 36px;
+  }
+
+  .btn {
+    min-height: 36px;
+  }
+
+  .btn-sm {
+    min-height: 32px;
   }
 
   /* 标签页横向滑动不折行挤压 */
@@ -153,14 +310,18 @@
     flex-shrink: 0;
   }
 
-  /* 弹窗移动端优化（贴近原生弹层体验） */
+  /* 弹窗移动端优化（贴近原生底部弹层体验） */
   .modal-dialog {
-    margin: 0.5rem;
-    max-width: calc(100vw - 1rem);
+    margin: 0.35rem;
+    max-width: calc(100vw - 0.7rem);
+  }
+
+  .modal-content {
+    border-radius: 14px;
   }
 
   .modal-dialog-scrollable .modal-content {
-    max-height: calc(100dvh - 1rem);
+    max-height: calc(100dvh - 0.7rem);
   }
 
   .modal-header {
@@ -168,11 +329,11 @@
   }
 
   .modal-body {
-    padding: 0.95rem 1rem;
+    padding: 0.9rem 1rem;
   }
 
   .modal-footer {
-    padding: 0.75rem 1rem;
+    padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
     flex-wrap: wrap;
     gap: 0.5rem;
   }
@@ -180,14 +341,15 @@
   .modal-footer > .btn {
     flex: 1 1 auto;
     min-width: 96px;
+    min-height: 40px;
   }
 
   /* 账号选择器与关键词管理区 */
   .account-selector {
     flex-direction: column !important;
     align-items: stretch !important;
-    gap: 0.75rem !important;
-    padding: 0.9rem !important;
+    gap: 0.7rem !important;
+    padding: 0.85rem !important;
   }
 
   .keyword-input-row,
@@ -196,14 +358,200 @@
     align-items: stretch !important;
   }
 
-  /* 分页栏居中换行 */
+  /* 账号保活诊断网格单列化 */
+  .account-diagnostics-readiness-list,
+  .account-diagnostics-status-meta,
+  .about-diagnostics-account-meta {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* 日志查看器移动端高度 */
+  .log-viewer,
+  #logContainer {
+    max-height: 55vh;
+    font-size: 0.74rem;
+  }
+
+  /* 在线客服移动端单面板切换模式 */
+  #online-im-section.active {
+    height: calc(100dvh - var(--mobile-topbar-height) - var(--mobile-bottomnav-height) - env(safe-area-inset-bottom, 0px));
+    min-height: 480px;
+  }
+
+  #online-im-section .content-header {
+    display: none;
+  }
+
+  #online-im-section .content-body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden !important;
+    padding: 0.5rem !important;
+    gap: 0.5rem;
+  }
+
+  .chat-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    flex-shrink: 0;
+  }
+
+  .chat-mobile-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 36px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .chat-mobile-tab.active {
+    background: var(--card-bg);
+    color: var(--text-color);
+    font-weight: 600;
+    box-shadow: var(--shadow-xs);
+  }
+
+  #chatContainer {
+    flex: 1;
+    min-height: 0;
+    height: auto !important;
+    flex-direction: column !important;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+
+  #chatContainer .chat-account-list,
+  #chatContainer .chat-session-list,
+  #chatContainer .chat-main-area {
+    display: none !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-height: none !important;
+    flex: 1;
+    min-height: 0;
+    border: none !important;
+  }
+
+  #chatContainer[data-mobile-pane="accounts"] .chat-account-list,
+  #chatContainer[data-mobile-pane="sessions"] .chat-session-list,
+  #chatContainer[data-mobile-pane="chat"] .chat-main-area {
+    display: flex !important;
+    flex-direction: column;
+  }
+
+  #chatContainer .chat-active-area {
+    height: 100%;
+    min-height: 0;
+  }
+
+  #chatContainer .chat-active-area > .d-flex {
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+
+  #chatContainer .chat-msg-panel {
+    flex: 1;
+    min-height: 0;
+  }
+
+  #chatContainer .chat-header {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.55rem 0.75rem !important;
+  }
+
+  #chatContainer .chat-header .d-flex.gap-1 {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 0.35rem !important;
+  }
+
+  #chatContainer .chat-messages-area {
+    flex: 1;
+    min-height: 180px;
+    max-height: none;
+  }
+
+  #chatContainer .chat-reply-panel:not(.d-none) {
+    max-height: 45vh;
+    border-top: 1px solid var(--border-color) !important;
+    overflow-y: auto;
+  }
+
+  /* 覆写 admin.css 全局 .btn-group 纵向堆叠，保持分体按钮与分页按钮组水平排列 */
+  .btn-group {
+    flex-direction: row !important;
+    align-items: stretch;
+  }
+
+  .btn-group > .btn {
+    margin-bottom: 0 !important;
+  }
+
+  .btn-group > .btn:first-child:not(:last-child) {
+    border-top-right-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+  }
+
+  .btn-group > .btn:last-child:not(:first-child) {
+    border-top-left-radius: 0 !important;
+    border-bottom-left-radius: 0 !important;
+  }
+
+  /* 分页栏移动端整齐堆叠不重叠（订单 / 商品 / 通用分页） */
   .pagination {
     flex-wrap: wrap;
     justify-content: center;
     gap: 2px;
   }
 
-  /* 按钮组不强行撑宽 */
+  #ordersPagination,
+  #itemsPagination,
+  [id$="Pagination"] {
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 0.65rem !important;
+    text-align: center;
+  }
+
+  #ordersPagination > .d-flex,
+  #itemsPagination > .d-flex,
+  [id$="Pagination"] > .d-flex {
+    width: 100%;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    gap: 0.5rem !important;
+  }
+
+  #ordersPagination .mx-2,
+  #itemsPagination .mx-2,
+  [id$="Pagination"] .mx-2 {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+
+  #ordersPagination .btn-group,
+  #itemsPagination .btn-group,
+  [id$="Pagination"] .btn-group {
+    flex-shrink: 0;
+  }
+
+  /* 按钮组自动换行 */
   .d-flex.gap-2 {
     flex-wrap: wrap;
   }
@@ -211,10 +559,11 @@
 
 @media (max-width: 480px) {
   .content-body {
-    padding: 0.75rem 0.75rem 1.15rem;
+    padding: 0.7rem 0.7rem 1.15rem;
   }
 
-  .order-kpi-grid {
+  .order-kpi-grid,
+  .dashboard-account-main-metrics {
     grid-template-columns: 1fr !important;
   }
 
