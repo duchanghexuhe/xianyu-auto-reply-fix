@@ -334,6 +334,7 @@ function toggleSidebar() {
     if (backdrop) {
         backdrop.classList.toggle('show', willShow);
     }
+    document.body.classList.toggle('mobile-drawer-open', willShow);
 }
 
 function closeSidebar() {
@@ -341,7 +342,25 @@ function closeSidebar() {
     const backdrop = document.getElementById('sidebarBackdrop');
     if (sidebar) sidebar.classList.remove('show');
     if (backdrop) backdrop.classList.remove('show');
+    document.body.classList.remove('mobile-drawer-open');
 }
+
+// 移动端在线客服面板切换（账号 / 会话 / 聊天）
+function setChatMobilePane(pane) {
+    const container = document.getElementById('chatContainer');
+    if (container && pane) {
+        container.setAttribute('data-mobile-pane', pane);
+    }
+    document.querySelectorAll('#chatMobileTabs .chat-mobile-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.pane === pane);
+    });
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        closeSidebar();
+    }
+});
 
 // 侧边栏折叠切换
 function toggleSidebarCollapse() {
@@ -434,6 +453,43 @@ function applyDarkMode(mode) {
     updateDarkModeIcon(mode);
     if (typeof refreshPublishManageChartsTheme === 'function') {
         refreshPublishManageChartsTheme();
+    }
+
+    // 同步刷新销售额图表配色，避免切换深浅色后坐标轴文字对比度不足
+    if (typeof salesChartInstance !== 'undefined' && salesChartInstance) {
+        const textMutedColor = shouldBeDark ? '#9ca3af' : '#6b7280';
+        const textPrimaryColor = shouldBeDark ? '#f3f4f6' : '#111827';
+        const gridBorderColor = shouldBeDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.07)';
+        const accentColor = shouldBeDark ? '#748ffc' : '#3b5bdb';
+        const pointBorder = shouldBeDark ? '#15181c' : '#ffffff';
+        const ds = salesChartInstance.data?.datasets?.[0];
+        if (ds) {
+            ds.borderColor = accentColor;
+            ds.pointBackgroundColor = accentColor;
+            ds.pointBorderColor = pointBorder;
+        }
+        if (salesChartInstance.options?.plugins?.title) {
+            salesChartInstance.options.plugins.title.color = textPrimaryColor;
+        }
+        if (salesChartInstance.options?.plugins?.legend?.labels) {
+            salesChartInstance.options.plugins.legend.labels.color = textMutedColor;
+        }
+        if (salesChartInstance.options?.scales?.x) {
+            salesChartInstance.options.scales.x.ticks.color = textMutedColor;
+            if (salesChartInstance.options.scales.x.title) {
+                salesChartInstance.options.scales.x.title.color = textMutedColor;
+            }
+        }
+        if (salesChartInstance.options?.scales?.y) {
+            salesChartInstance.options.scales.y.ticks.color = textMutedColor;
+            if (salesChartInstance.options.scales.y.title) {
+                salesChartInstance.options.scales.y.title.color = textMutedColor;
+            }
+            if (salesChartInstance.options.scales.y.grid) {
+                salesChartInstance.options.scales.y.grid.color = gridBorderColor;
+            }
+        }
+        salesChartInstance.update('none');
     }
 }
 
@@ -1819,23 +1875,38 @@ function renderSalesChart(salesData, period) {
     const labels = salesData.map(item => item.date);
     const data = salesData.map(item => item.amount);
 
-    // 创建渐变填充
-    const gradient = ctx.createLinearGradient(0, 0, 0, 300);
-    gradient.addColorStop(0, 'rgba(0, 123, 255, 0.3)');
-    gradient.addColorStop(0.5, 'rgba(0, 123, 255, 0.15)');
-    gradient.addColorStop(1, 'rgba(0, 123, 255, 0.02)');
+    // 读取当前主题颜色（适配极简冷灰与深色模式）
+    const isDarkTheme = document.documentElement.getAttribute('data-theme') === 'dark';
+    const accentColor = isDarkTheme ? '#748ffc' : '#3b5bdb';
+    const accentHover = isDarkTheme ? '#91a7ff' : '#364fc7';
+    const textMutedColor = isDarkTheme ? '#9ca3af' : '#6b7280';
+    const textPrimaryColor = isDarkTheme ? '#f3f4f6' : '#111827';
+    const gridBorderColor = isDarkTheme ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.07)';
+    const pointBorder = isDarkTheme ? '#15181c' : '#ffffff';
+
+    // 创建克制的渐变填充
+    const gradient = ctx.createLinearGradient(0, 0, 0, 280);
+    gradient.addColorStop(0, isDarkTheme ? 'rgba(116, 143, 252, 0.24)' : 'rgba(59, 91, 219, 0.16)');
+    gradient.addColorStop(0.6, isDarkTheme ? 'rgba(116, 143, 252, 0.08)' : 'rgba(59, 91, 219, 0.05)');
+    gradient.addColorStop(1, 'rgba(59, 91, 219, 0.0)');
 
     // 如果图表已存在，使用平滑更新
     if (salesChartInstance) {
-        // 使用动画更新数据
         salesChartInstance.data.labels = labels;
         salesChartInstance.data.datasets[0].data = data;
+        salesChartInstance.data.datasets[0].borderColor = accentColor;
         salesChartInstance.data.datasets[0].backgroundColor = gradient;
-        
-        // 更新标题
+        salesChartInstance.data.datasets[0].pointBackgroundColor = accentColor;
+        salesChartInstance.data.datasets[0].pointBorderColor = pointBorder;
+        salesChartInstance.data.datasets[0].pointHoverBackgroundColor = accentHover;
         salesChartInstance.options.plugins.title.text = getChartTitle(period);
-        
-        // 平滑过渡更新
+        salesChartInstance.options.plugins.title.color = textPrimaryColor;
+        salesChartInstance.options.plugins.legend.labels.color = textMutedColor;
+        salesChartInstance.options.scales.x.ticks.color = textMutedColor;
+        salesChartInstance.options.scales.x.title.color = textMutedColor;
+        salesChartInstance.options.scales.y.ticks.color = textMutedColor;
+        salesChartInstance.options.scales.y.title.color = textMutedColor;
+        salesChartInstance.options.scales.y.grid.color = gridBorderColor;
         salesChartInstance.update('active');
         return;
     }
@@ -1848,20 +1919,20 @@ function renderSalesChart(salesData, period) {
             datasets: [{
                 label: '销售额',
                 data: data,
-                borderColor: '#007bff',
+                borderColor: accentColor,
                 backgroundColor: gradient,
-                borderWidth: 3,
-                tension: 0.4,
+                borderWidth: 2.25,
+                tension: 0.35,
                 cubicInterpolationMode: 'monotone',
                 fill: true,
-                pointBackgroundColor: '#007bff',
-                pointBorderColor: '#fff',
+                pointBackgroundColor: accentColor,
+                pointBorderColor: pointBorder,
                 pointBorderWidth: 2,
-                pointRadius: 5,
-                pointHoverRadius: 7,
-                pointHoverBackgroundColor: '#0056b3',
-                pointHoverBorderColor: '#fff',
-                pointHoverBorderWidth: 3
+                pointRadius: 3.5,
+                pointHoverRadius: 6,
+                pointHoverBackgroundColor: accentHover,
+                pointHoverBorderColor: pointBorder,
+                pointHoverBorderWidth: 2
             }]
         },
         options: {
@@ -2471,7 +2542,7 @@ async function refreshAccountList() {
     if (response.ok) {
         const accounts = await response.json();
         const select = document.getElementById('accountSelect');
-        select.innerHTML = '<option value="">🔍 请选择一个账号开始配置...</option>';
+        select.innerHTML = '<option value="">请选择一个账号开始配置...</option>';
 
         // 为每个账号获取关键词数量
         const accountsWithKeywords = await Promise.all(
@@ -2485,10 +2556,11 @@ async function refreshAccountList() {
 
             if (keywordsResponse.ok) {
                 const keywordsData = await keywordsResponse.json();
+                const list = Array.isArray(keywordsData) ? keywordsData : [];
                 return {
                 ...account,
-                keywords: keywordsData,
-                keywordCount: keywordsData.length
+                keywords: list,
+                keywordCount: list.length
                 };
             } else {
                 return {
@@ -2508,14 +2580,13 @@ async function refreshAccountList() {
 
         // 渲染账号选项（显示所有账号，但标识禁用状态）
         if (accountsWithKeywords.length === 0) {
-        select.innerHTML = '<option value="">❌ 暂无账号，请先添加账号</option>';
+        select.innerHTML = '<option value="">暂无账号，请先添加账号</option>';
         return;
         }
 
         // 分组显示：先显示启用的账号，再显示禁用的账号
         const enabledAccounts = accountsWithKeywords.filter(account => {
         const enabled = account.enabled === undefined ? true : account.enabled;
-        console.log(`账号 ${account.id} 过滤状态: enabled=${account.enabled}, 判断为启用=${enabled}`); // 调试信息
         return enabled;
         });
         const disabledAccounts = accountsWithKeywords.filter(account => {
@@ -2527,48 +2598,27 @@ async function refreshAccountList() {
         enabledAccounts.forEach(account => {
         const option = document.createElement('option');
         option.value = account.id;
-
-        // 根据关键词数量显示不同的图标和样式
-        let icon = '📝';
-        let status = '';
-        if (account.keywordCount === 0) {
-            icon = '⚪';
-            status = ' (未配置)';
-        } else if (account.keywordCount >= 5) {
-            icon = '🟢';
-            status = ` (${account.keywordCount} 个关键词)`;
-        } else {
-            icon = '🟡';
-            status = ` (${account.keywordCount} 个关键词)`;
-        }
-
-        option.textContent = `${icon} ${account.id}${status}`;
+        const count = Number.isFinite(Number(account.keywordCount)) ? Number(account.keywordCount) : 0;
+        const status = count === 0 ? '（未配置）' : `（${count} 个关键词）`;
+        const remarkPart = account.remark ? ` - ${account.remark}` : '';
+        option.textContent = `${account.id}${remarkPart} ${status}`;
         select.appendChild(option);
         });
 
         // 如果有禁用的账号，添加分隔线和禁用账号
         if (disabledAccounts.length > 0) {
-        // 添加分隔线
         const separatorOption = document.createElement('option');
         separatorOption.disabled = true;
-        separatorOption.textContent = `--- 禁用账号 (${disabledAccounts.length} 个) ---`;
+        separatorOption.textContent = `── 已禁用账号 (${disabledAccounts.length}) ──`;
         select.appendChild(separatorOption);
 
-        // 渲染禁用的账号
         disabledAccounts.forEach(account => {
             const option = document.createElement('option');
             option.value = account.id;
-
-            // 禁用账号使用特殊图标和样式
-            let icon = '🔴';
-            let status = '';
-            if (account.keywordCount === 0) {
-            status = ' (未配置) [已禁用]';
-            } else {
-            status = ` (${account.keywordCount} 个关键词) [已禁用]`;
-            }
-
-            option.textContent = `${icon} ${account.id}${status}`;
+            const count = Number.isFinite(Number(account.keywordCount)) ? Number(account.keywordCount) : 0;
+            const status = count === 0 ? '（未配置 · 已禁用）' : `（${count} 个关键词 · 已禁用）`;
+            const remarkPart = account.remark ? ` - ${account.remark}` : '';
+            option.textContent = `${account.id}${remarkPart} ${status}`;
             option.style.color = '#6b7280';
             option.style.fontStyle = 'italic';
             select.appendChild(option);
@@ -2909,7 +2959,8 @@ async function addKeyword() {
 
         // 恢复添加按钮
         addBtn.innerHTML = '<i class="bi bi-plus-lg"></i>添加';
-        addBtn.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
+        addBtn.classList.remove('is-editing');
+        addBtn.style.removeProperty('background');
 
         // 移除取消按钮
         const cancelBtn = document.getElementById('cancelEditBtn');
@@ -3292,7 +3343,8 @@ function editKeyword(index) {
     // 更新按钮文本和样式
     const addBtn = document.querySelector('.add-btn');
     addBtn.innerHTML = '<i class="bi bi-check-lg"></i>更新';
-    addBtn.style.background = 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)';
+    addBtn.classList.add('is-editing');
+    addBtn.style.removeProperty('background');
 
     // 显示取消按钮
     showCancelEditButton();
@@ -3345,7 +3397,8 @@ function cancelEdit() {
     // 恢复添加按钮
     const addBtn = document.querySelector('.add-btn');
     addBtn.innerHTML = '<i class="bi bi-plus-lg"></i>添加';
-    addBtn.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
+    addBtn.classList.remove('is-editing');
+    addBtn.style.removeProperty('background');
 
     // 移除取消按钮
     const cancelBtn = document.getElementById('cancelEditBtn');
@@ -5227,154 +5280,137 @@ async function loadCookies() {
         // 使用数据库中的实际状态，默认为启用
         const isEnabled = cookie.enabled === undefined ? true : cookie.enabled;
         const statusNoteBadge = renderStatusNoteBadge(cookie.status_note, 'account-status-note-badge');
-
-        console.log(`账号 ${cookie.id} 状态: enabled=${cookie.enabled}, isEnabled=${isEnabled}`); // 调试信息
+        const safeKeywordCount = Number.isFinite(Number(cookie.keywordCount)) ? Number(cookie.keywordCount) : 0;
 
         const tr = document.createElement('tr');
-        tr.className = `account-row ${isEnabled ? 'enabled' : 'disabled'}`;
+        tr.className = `account-row account-card-row ${isEnabled ? 'enabled' : 'disabled'}`;
         tr.dataset.accountId = cookie.id;
-        // 默认回复状态标签
-        const defaultReplyBadge = cookie.defaultReply.enabled ?
-        '<span class="badge bg-success">启用</span>' :
-        '<span class="badge bg-secondary">禁用</span>';
 
-        // AI回复状态标签
-        const aiReplyBadge = cookie.aiReply.ai_enabled ?
-        '<span class="badge bg-primary">AI启用</span>' :
-        '<span class="badge bg-secondary">AI禁用</span>';
+        const defaultReplyBadge = cookie.defaultReply.enabled
+            ? '<span class="badge bg-success">已启用</span>'
+            : '<span class="badge bg-secondary">未启用</span>';
 
-        // 自动确认发货状态（默认开启）
+        const aiReplyBadge = cookie.aiReply.ai_enabled
+            ? '<span class="badge bg-primary">AI 已启用</span>'
+            : '<span class="badge bg-secondary">AI 未启用</span>';
+
         const autoConfirm = cookie.auto_confirm === undefined ? true : cookie.auto_confirm;
-        
-        // 自动好评状态（默认关闭）
         const autoComment = cookie.auto_comment === undefined ? false : cookie.auto_comment;
-
-        // 自动求小红花状态（默认关闭）
         const autoRedFlower = cookie.auto_red_flower === undefined ? false : cookie.auto_red_flower;
+        const safeRemarkAttr = (cookie.remark || '').replace(/'/g, '&#39;');
+        const pauseVal = cookie.pause_duration !== undefined ? cookie.pause_duration : 10;
+        const pauseText = cookie.pause_duration === 0 ? '不暂停' : (cookie.pause_duration || 10) + ' 分钟';
 
         tr.innerHTML = `
-        <td class="align-middle">
-            <div class="cookie-id">
-            <strong class="text-primary">${cookie.id}</strong>
-            </div>
-        </td>
-        <td class="align-middle">
-            <div class="cookie-value" title="点击复制Cookie" style="font-family: monospace; font-size: 0.875rem; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-            ${cookie.value || '未设置'}
-            </div>
-        </td>
-        <td class="align-middle">
-            <span class="badge ${cookie.keywordCount > 0 ? 'bg-success' : 'bg-secondary'}">
-            ${cookie.keywordCount} 个关键词
-            </span>
-        </td>
-        <td class="align-middle">
-            <div class="account-status-cell">
-            <div class="account-status-main">
-                <label class="status-toggle" title="${isEnabled ? '点击禁用' : '点击启用'}">
-                    <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="toggleAccountStatus('${cookie.id}', this.checked)">
-                    <span class="status-slider"></span>
+        <td colspan="11" class="account-card-cell">
+          <div class="account-card-shell">
+            <div class="account-card-head">
+              <div class="account-card-identity">
+                <div class="account-card-title-row">
+                  <div class="cookie-id">
+                    <strong>${escapeHtml(cookie.id)}</strong>
+                  </div>
+                  <span class="badge ${isEnabled ? 'bg-success' : 'bg-secondary'}">${isEnabled ? '启用中' : '已禁用'}</span>
+                  <div class="remark-cell" data-cookie-id="${cookie.id}">
+                    <span class="remark-display account-remark-chip" onclick="editRemark('${cookie.id}', '${safeRemarkAttr}')" title="点击编辑备注">
+                      <i class="bi bi-tag me-1"></i>${cookie.remark ? escapeHtml(cookie.remark) : '添加备注'}
+                    </span>
+                  </div>
+                  ${statusNoteBadge}
+                </div>
+                <div class="account-cookie-bar">
+                  <span class="account-cookie-label">Cookie</span>
+                  <div class="cookie-value" title="点击复制 Cookie">${escapeHtml(cookie.value || '未设置')}</div>
+                </div>
+              </div>
+              <div class="account-card-head-right">
+                <label class="status-toggle" title="${isEnabled ? '点击禁用账号' : '点击启用账号'}">
+                  <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="toggleAccountStatus('${cookie.id}', this.checked)">
+                  <span class="status-slider"></span>
                 </label>
-                <span class="status-badge ${isEnabled ? 'enabled' : 'disabled'}" title="${isEnabled ? '账号已启用' : '账号已禁用'}">
-                    <i class="bi bi-${isEnabled ? 'check-circle-fill' : 'x-circle-fill'}"></i>
-                </span>
-            </div>
-            ${statusNoteBadge}
-            </div>
-        </td>
-        <td class="align-middle">
-            ${defaultReplyBadge}
-        </td>
-        <td class="align-middle">
-            ${aiReplyBadge}
-        </td>
-        <td class="align-middle">
-            <div class="d-flex align-items-center gap-2">
-            <label class="status-toggle" title="${autoConfirm ? '点击关闭自动确认发货' : '点击开启自动确认发货'}">
-                <input type="checkbox" ${autoConfirm ? 'checked' : ''} onchange="toggleAutoConfirm('${cookie.id}', this.checked)">
-                <span class="status-slider"></span>
-            </label>
-            <span class="status-badge ${autoConfirm ? 'enabled' : 'disabled'}" title="${autoConfirm ? '自动确认发货已开启' : '自动确认发货已关闭'}">
-                <i class="bi bi-${autoConfirm ? 'truck' : 'truck-flatbed'}"></i>
-            </span>
-            </div>
-        </td>
-        <td class="align-middle">
-            <div class="d-flex align-items-center gap-2">
-            <label class="status-toggle" title="${autoComment ? '点击关闭自动好评' : '点击开启自动好评'}">
-                <input type="checkbox" ${autoComment ? 'checked' : ''} onchange="toggleAutoComment('${cookie.id}', this.checked)">
-                <span class="status-slider"></span>
-            </label>
-            <span class="status-badge ${autoComment ? 'enabled' : 'disabled'}" title="${autoComment ? '自动好评已开启' : '自动好评已关闭'}">
-                <i class="bi bi-${autoComment ? 'star-fill' : 'star'}"></i>
-            </span>
-            <button class="btn btn-sm btn-outline-warning ms-1" onclick="showCommentTemplates('${cookie.id}')" title="管理好评模板">
-                <i class="bi bi-card-text"></i>
-            </button>
-            </div>
-        </td>
-        <td class="align-middle">
-            <div class="remark-cell" data-cookie-id="${cookie.id}">
-                <span class="remark-display" onclick="editRemark('${cookie.id}', '${(cookie.remark || '').replace(/'/g, '&#39;')}')" title="点击编辑备注" style="cursor: pointer; color: #6c757d; font-size: 0.875rem;">
-                    ${cookie.remark || '<i class="bi bi-plus-circle text-muted"></i> 添加备注'}
-                </span>
-            </div>
-        </td>
-        <td class="align-middle">
-            <div class="pause-duration-cell" data-cookie-id="${cookie.id}">
-                <span class="pause-duration-display" onclick="editPauseDuration('${cookie.id}', ${cookie.pause_duration !== undefined ? cookie.pause_duration : 10})" title="点击编辑暂停时间" style="cursor: pointer; color: #6c757d; font-size: 0.875rem;">
-                    <i class="bi bi-clock me-1"></i>${cookie.pause_duration === 0 ? '不暂停' : (cookie.pause_duration || 10) + '分钟'}
-                </span>
-            </div>
-        </td>
-        <td class="align-middle account-actions-cell">
-            <div class="account-actions-toolbar" role="group" aria-label="账号操作">
-            <div class="account-action-group account-action-group-basic" aria-label="基础操作">
-                <span class="account-action-group-label">基础</span>
-                <button class="btn btn-sm btn-outline-secondary account-action-btn" onclick="showFaceVerification('${cookie.id}')" title="查看验证截图" data-action="face-verification">
-                    <i class="bi bi-shield-check"></i><span class="action-text">验证</span>
+                <button class="btn btn-sm btn-outline-secondary" onclick="editCookieInline('${cookie.id}', '${cookie.value}')" title="修改账号信息与Cookie" data-action="edit-cookie" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
+                  <i class="bi bi-pencil me-1"></i>编辑
                 </button>
-                <button class="btn btn-sm btn-outline-primary account-action-btn" onclick="editCookieInline('${cookie.id}', '${cookie.value}')" title="修改账号信息与Cookie" data-action="edit-cookie" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
-                    <i class="bi bi-pencil"></i><span class="action-text">编辑</span>
+                <button class="btn btn-sm btn-outline-danger" onclick="delCookie('${cookie.id}')" title="删除账号" data-action="delete-account">
+                  <i class="bi bi-trash"></i>
                 </button>
+              </div>
             </div>
-            <div class="account-action-group account-action-group-reply" aria-label="回复配置">
-                <span class="account-action-group-label">回复</span>
-                <button class="btn btn-sm btn-outline-success account-action-btn" onclick="goToAutoReply('${cookie.id}')" title="${isEnabled ? '设置自动回复' : '配置关键词 (账号已禁用)'}" data-action="auto-reply">
-                    <i class="bi bi-chat-dots"></i><span class="action-text">规则</span>
-                </button>
-                <button class="btn btn-sm btn-outline-warning account-action-btn" onclick="configAIReply('${cookie.id}')" title="配置AI回复" data-action="ai-reply" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
-                    <i class="bi bi-robot"></i><span class="action-text">AI</span>
-                </button>
-                <button class="btn btn-sm btn-outline-danger account-action-btn" onclick="runHistoricalAutoCommentForAccount('${cookie.id}')" title="历史订单补评价" data-action="history-rate" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
-                    <i class="bi bi-star-fill"></i><span class="action-text">补评</span>
-                </button>
+
+            <div class="account-card-meta-grid">
+              <div class="account-meta-box">
+                <span class="account-meta-label">关键词</span>
+                <div class="account-meta-value">
+                  <span class="badge ${safeKeywordCount > 0 ? 'bg-success' : 'bg-secondary'}">${safeKeywordCount} 个</span>
+                </div>
+              </div>
+              <div class="account-meta-box">
+                <span class="account-meta-label">默认回复</span>
+                <div class="account-meta-value">${defaultReplyBadge}</div>
+              </div>
+              <div class="account-meta-box">
+                <span class="account-meta-label">AI 回复</span>
+                <div class="account-meta-value">${aiReplyBadge}</div>
+              </div>
+              <div class="account-meta-box">
+                <span class="account-meta-label">自动确认发货</span>
+                <div class="account-meta-value">
+                  <label class="status-toggle status-toggle-sm" title="${autoConfirm ? '点击关闭自动确认发货' : '点击开启自动确认发货'}">
+                    <input type="checkbox" ${autoConfirm ? 'checked' : ''} onchange="toggleAutoConfirm('${cookie.id}', this.checked)">
+                    <span class="status-slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div class="account-meta-box">
+                <span class="account-meta-label">自动好评</span>
+                <div class="account-meta-value">
+                  <label class="status-toggle status-toggle-sm" title="${autoComment ? '点击关闭自动好评' : '点击开启自动好评'}">
+                    <input type="checkbox" ${autoComment ? 'checked' : ''} onchange="toggleAutoComment('${cookie.id}', this.checked)">
+                    <span class="status-slider"></span>
+                  </label>
+                  <button class="btn btn-sm btn-outline-secondary account-mini-btn" onclick="showCommentTemplates('${cookie.id}')" title="管理好评模板">模板</button>
+                </div>
+              </div>
+              <div class="account-meta-box">
+                <span class="account-meta-label">人工暂停时间</span>
+                <div class="account-meta-value">
+                  <div class="pause-duration-cell" data-cookie-id="${cookie.id}">
+                    <span class="pause-duration-display account-pause-chip" onclick="editPauseDuration('${cookie.id}', ${pauseVal})" title="点击编辑暂停时间">
+                      <i class="bi bi-clock me-1"></i>${pauseText}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div class="account-action-group account-action-group-item" aria-label="商品操作">
-                <span class="account-action-group-label">商品</span>
-                <button class="btn btn-sm btn-outline-secondary account-action-btn" onclick="polishAccountItems('${cookie.id}')" title="立即擦亮全部商品" data-action="polish-items" data-polish-account="${escapeHtml(cookie.id)}" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
-                    <i class="bi bi-stars"></i><span class="action-text">擦亮</span>
-                </button>
-                <button class="btn btn-sm btn-outline-info account-action-btn" onclick="openPolishScheduleModal('${cookie.id}')" title="设置定时擦亮" data-action="polish-schedule" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
-                    <i class="bi bi-clock"></i><span class="action-text">定时</span>
-                </button>
-                <span class="small text-muted" data-polish-progress="${escapeHtml(cookie.id)}" aria-live="polite"></span>
+
+            <div class="account-card-actions account-actions-toolbar" role="group" aria-label="账号操作">
+              <button class="btn btn-sm btn-outline-secondary account-action-pill" onclick="goToAutoReply('${cookie.id}')" title="${isEnabled ? '设置自动回复' : '配置关键词 (账号已禁用)'}" data-action="auto-reply">
+                <i class="bi bi-chat-dots"></i><span>回复规则</span>
+              </button>
+              <button class="btn btn-sm btn-outline-secondary account-action-pill" onclick="configAIReply('${cookie.id}')" title="配置AI回复" data-action="ai-reply" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
+                <i class="bi bi-robot"></i><span>AI 配置</span>
+              </button>
+              <button class="btn btn-sm btn-outline-secondary account-action-pill" onclick="showFaceVerification('${cookie.id}')" title="查看验证截图" data-action="face-verification">
+                <i class="bi bi-shield-check"></i><span>验证截图</span>
+              </button>
+              <button class="btn btn-sm btn-outline-secondary account-action-pill" onclick="runHistoricalAutoCommentForAccount('${cookie.id}')" title="历史订单补评价" data-action="history-rate" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
+                <i class="bi bi-star"></i><span>历史补评</span>
+              </button>
+              <button class="btn btn-sm btn-outline-secondary account-action-pill" onclick="polishAccountItems('${cookie.id}')" title="立即擦亮全部商品" data-action="polish-items" data-polish-account="${escapeHtml(cookie.id)}" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
+                <i class="bi bi-stars"></i><span>立即擦亮</span>
+              </button>
+              <button class="btn btn-sm btn-outline-secondary account-action-pill" onclick="openPolishScheduleModal('${cookie.id}')" title="设置定时擦亮" data-action="polish-schedule" data-requires-enabled="true" ${!isEnabled ? 'disabled' : ''}>
+                <i class="bi bi-clock"></i><span>定时擦亮</span>
+              </button>
+              <button class="btn btn-sm ${autoRedFlower ? 'btn-outline-danger' : 'btn-outline-secondary'} account-action-pill" onclick="toggleAutoRedFlower('${cookie.id}', ${!autoRedFlower})" title="${autoRedFlower ? '关闭自动求小红花' : '开启自动求小红花'}" data-auto-red-flower-toggle="${cookie.id}" data-auto-red-flower-active="${autoRedFlower ? 'true' : 'false'}">
+                <i class="bi bi-flower${autoRedFlower ? '1' : '2'}"></i><span>${autoRedFlower ? '小红花已开' : '求小红花'}</span>
+              </button>
+              <button class="btn btn-sm btn-outline-secondary account-action-pill" onclick="runAutoRedFlowerForAccount('${cookie.id}')" title="立即执行求小红花" data-red-flower-run="${cookie.id}" data-red-flower-active="${autoRedFlower ? 'true' : 'false'}" ${(!isEnabled || !autoRedFlower) ? 'disabled' : ''}>
+                <i class="bi bi-send"></i><span>执行小红花</span>
+              </button>
+              <span class="small text-muted align-self-center" data-polish-progress="${escapeHtml(cookie.id)}" aria-live="polite"></span>
             </div>
-            <div class="account-action-group account-action-group-flower" aria-label="小红花操作">
-                <span class="account-action-group-label">小红花</span>
-                <button class="btn btn-sm ${autoRedFlower ? 'btn-outline-danger' : 'btn-outline-secondary'} account-action-btn" onclick="toggleAutoRedFlower('${cookie.id}', ${!autoRedFlower})" title="${autoRedFlower ? '关闭自动求小红花' : '开启自动求小红花'}" data-auto-red-flower-toggle="${cookie.id}" data-auto-red-flower-active="${autoRedFlower ? 'true' : 'false'}">
-                    <i class="bi bi-flower${autoRedFlower ? '1' : '2'}"></i><span class="action-text">${autoRedFlower ? '已开' : '开启'}</span>
-                </button>
-                <button class="btn btn-sm btn-outline-danger account-action-btn" onclick="runAutoRedFlowerForAccount('${cookie.id}')" title="立即执行求小红花" data-red-flower-run="${cookie.id}" data-red-flower-active="${autoRedFlower ? 'true' : 'false'}" ${(!isEnabled || !autoRedFlower) ? 'disabled' : ''}>
-                    <i class="bi bi-send-fill"></i><span class="action-text">执行</span>
-                </button>
-            </div>
-            <div class="account-action-group account-action-group-danger" aria-label="危险操作">
-                <button class="btn btn-sm btn-outline-danger account-action-btn account-action-delete" onclick="delCookie('${cookie.id}')" title="删除账号" data-action="delete-account">
-                    <i class="bi bi-trash"></i><span class="action-text">删除</span>
-                </button>
-            </div>
-            </div>
+          </div>
         </td>
         `;
         tbody.appendChild(tr);
@@ -22473,68 +22509,54 @@ async function showUpdateInfo(newVersion) {
     const modalHtml = `
         <div class="modal fade" id="updateModal" tabindex="-1">
             <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-                <div class="modal-content" style="border: none; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.15);">
-                    <!-- 头部 -->
-                    <div class="modal-header py-3" style="background: linear-gradient(135deg, #667eea 0%, #5a67d8 100%); border: none;">
-                        <h5 class="modal-title mb-0" style="color: #fff; font-weight: 600; font-size: 18px;">
-                            <i class="bi bi-stars me-2"></i>发现新版本
+                <div class="modal-content ui-modal-content">
+                    <div class="modal-header ui-modal-header">
+                        <h5 class="modal-title mb-0 fw-semibold">
+                            <i class="bi bi-stars me-2 text-primary"></i>发现新版本
                         </h5>
-                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
-                    <!-- 内容 -->
-                    <div class="modal-body py-4 px-4" style="background: linear-gradient(180deg, #f0f4ff 0%, #f8fafc 100%);">
-                        <!-- 版本对比 -->
-                        <div class="d-flex align-items-center justify-content-center gap-4 mb-4 p-3 rounded-3" style="background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
+                    <div class="modal-body ui-modal-body">
+                        <div class="d-flex align-items-center justify-content-center flex-wrap gap-3 mb-3 ui-surface-box">
                             <div class="text-center">
-                                <div style="color: #666; font-size: 14px; margin-bottom: 4px;">当前</div>
-                                <div><span class="badge" style="background: #6c757d; color: #fff; font-size: 14px; padding: 6px 12px;">${LOCAL_VERSION}</span></div>
+                                <div class="text-muted small mb-1">当前</div>
+                                <span class="badge bg-secondary">${LOCAL_VERSION}</span>
                             </div>
-                            <i class="bi bi-arrow-right" style="color: #28a745; font-size: 1.5rem;"></i>
+                            <i class="bi bi-arrow-right text-muted"></i>
                             <div class="text-center">
-                                <div style="color: #28a745; font-size: 14px; margin-bottom: 4px;">最新</div>
-                                <div><span class="badge" style="background: linear-gradient(135deg, #28a745, #20c997); color: #fff; font-size: 14px; padding: 6px 12px;">${updateInfo.version}</span></div>
+                                <div class="text-success small mb-1">最新</div>
+                                <span class="badge bg-success">${updateInfo.version}</span>
                             </div>
-                            ${updateInfo.releaseDate ? `<span style="color: #888; font-size: 14px; margin-left: 12px;"><i class="bi bi-calendar3 me-1"></i>${updateInfo.releaseDate}</span>` : ''}
+                            ${updateInfo.releaseDate ? `<span class="text-muted small ms-2"><i class="bi bi-calendar3 me-1"></i>${updateInfo.releaseDate}</span>` : ''}
                         </div>
-                        
-                        <!-- 版本简介 -->
                         ${updateInfo.description ? `
-                        <div class="rounded-3 p-3 mb-3" style="background: linear-gradient(135deg, #e3f2fd, #bbdefb); color: #1565c0; font-size: 15px; line-height: 1.5;">
+                        <div class="ui-callout ui-callout-info mb-3">
                             <i class="bi bi-info-circle me-2"></i>${updateInfo.description}
                         </div>
                         ` : ''}
-                        
-                        <!-- 更新内容 -->
                         <div class="mb-3">
-                            <div class="mb-2" style="color: #444; font-size: 16px; font-weight: 600;"><i class="bi bi-list-check me-2"></i>更新内容</div>
-                            <div class="rounded-3 p-3" style="max-height: 180px; overflow-y: auto; background: #fff; border: 1px solid #e8ecf0; box-shadow: inset 0 1px 3px rgba(0,0,0,0.04);">
-                                ${updateList ? `<ul class="list-unstyled mb-0">${updateList}</ul>` : '<span style="color: #999; font-size: 15px;">暂无</span>'}
+                            <div class="mb-2 fw-semibold"><i class="bi bi-list-check me-2"></i>更新内容</div>
+                            <div class="ui-surface-box" style="max-height: 180px; overflow-y: auto;">
+                                ${updateList ? `<ul class="list-unstyled mb-0">${updateList}</ul>` : '<span class="text-muted">暂无</span>'}
                             </div>
                         </div>
-                        
-                        <!-- 重要提示 -->
                         ${updateInfo.notice ? `
-                        <div class="rounded-3 p-3 mb-3" style="background: linear-gradient(135deg, #fff3cd, #ffeeba); color: #856404; font-size: 15px; line-height: 1.5;">
+                        <div class="ui-callout ui-callout-warning mb-3">
                             <i class="bi bi-exclamation-triangle me-2"></i><strong>注意：</strong>${updateInfo.notice}
                         </div>
                         ` : ''}
-                        
-                        <!-- 安装方式 -->
                         ${installSection ? `
-                        <div class="mb-2" style="color: #444; font-size: 16px; font-weight: 600;"><i class="bi bi-download me-2"></i>安装/升级方式</div>
+                        <div class="mb-2 fw-semibold"><i class="bi bi-download me-2"></i>安装/升级方式</div>
                         ${installSection}
                         ` : ''}
-                        
-                        <!-- 兼容旧格式：下载按钮 -->
                         ${downloadSection}
                         ${altDownloadSection}
                     </div>
-                    <!-- 底部 -->
-                    <div class="modal-footer py-3" style="background: #fff; border-top: 1px solid #e8ecf0;">
-                        <button type="button" class="btn" style="background: #f0f0f0; color: #666; border: none; font-size: 15px; padding: 8px 20px;" data-bs-dismiss="modal">
+                    <div class="modal-footer ui-modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
                             <i class="bi bi-x-lg me-1"></i>稍后再说
                         </button>
-                        <button type="button" class="btn" id="hotUpdateBtn" style="background: linear-gradient(135deg, #28a745, #20c997); color: #fff; border: none; font-size: 15px; padding: 8px 20px;" onclick="performHotUpdate()">
+                        <button type="button" class="btn btn-primary" id="hotUpdateBtn" onclick="performHotUpdate()">
                             <i class="bi bi-cloud-download me-1"></i>一键热更新
                         </button>
                     </div>
@@ -22891,20 +22913,16 @@ async function showVersionInfo(version) {
     if (versionInfo?.versionHistory && versionInfo.versionHistory.length > 0) {
         versionHistoryHtml = versionInfo.versionHistory.map((item, index) => {
             const isLatest = index === 0;
-            const bgClass = isLatest ? 'background: linear-gradient(135deg, #e8f5e9, #c8e6c9);' : 'background: #f8f9fa;';
-            const borderColor = isLatest ? 'border-left: 4px solid #28a745;' : 'border-left: 4px solid #dee2e6;';
-            const badgeStyle = isLatest ? 'background: linear-gradient(135deg, #28a745, #20c997); color: #fff;' : 'background: #6c757d; color: #fff;';
-            
             return `
-                <div class="mb-3 p-3 rounded-3" style="${bgClass} ${borderColor}">
-                    <div class="d-flex align-items-center justify-content-between mb-2">
+                <div class="ui-version-card ${isLatest ? 'is-latest' : ''}">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                         <div>
-                            <span class="badge me-2" style="${badgeStyle} font-size: 14px; padding: 6px 12px;">${item.version}</span>
-                            ${isLatest ? '<span class="badge bg-success" style="font-size: 12px;">最新</span>' : ''}
+                            <span class="badge ${isLatest ? 'bg-success' : 'bg-secondary'} me-2">${item.version}</span>
+                            ${isLatest ? '<span class="badge bg-primary">最新</span>' : ''}
                         </div>
-                        ${item.date ? `<small style="color: #888; font-size: 13px;"><i class="bi bi-calendar3 me-1"></i>${item.date}</small>` : ''}
+                        ${item.date ? `<small class="text-muted"><i class="bi bi-calendar3 me-1"></i>${item.date}</small>` : ''}
                     </div>
-                    <ul class="mb-0 ps-3" style="font-size: 14px; line-height: 1.8; color: #444;">
+                    <ul class="mb-0 ps-3 small" style="line-height: 1.7;">
                         ${item.updates.map(u => `<li>${u}</li>`).join('')}
                     </ul>
                 </div>
@@ -22913,14 +22931,14 @@ async function showVersionInfo(version) {
     } else {
         // 兜底：使用默认的版本历史
         versionHistoryHtml = `
-            <div class="mb-3 p-3 rounded-3" style="background: linear-gradient(135deg, #e8f5e9, #c8e6c9); border-left: 4px solid #28a745;">
+            <div class="ui-version-card is-latest">
                 <div class="d-flex align-items-center justify-content-between mb-2">
                     <div>
-                        <span class="badge me-2" style="background: linear-gradient(135deg, #28a745, #20c997); color: #fff; font-size: 14px; padding: 6px 12px;">${version}</span>
-                        <span class="badge bg-success" style="font-size: 12px;">当前</span>
+                        <span class="badge bg-success me-2">${version}</span>
+                        <span class="badge bg-primary">当前</span>
                     </div>
                 </div>
-                <ul class="mb-0 ps-3" style="font-size: 14px; line-height: 1.8; color: #444;">
+                <ul class="mb-0 ps-3 small" style="line-height: 1.7;">
                     <li>当前使用的版本</li>
                 </ul>
             </div>
@@ -22930,27 +22948,27 @@ async function showVersionInfo(version) {
     const modalHtml = `
         <div class="modal fade" id="versionInfoModal" tabindex="-1">
             <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
-                <div class="modal-content" style="border: none; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.15);">
-                    <div class="modal-header py-3" style="background: linear-gradient(135deg, #667eea 0%, #5a67d8 100%); border: none;">
-                        <h5 class="modal-title" style="color: #fff; font-weight: 600; font-size: 18px;">
-                            <i class="bi bi-info-circle me-2"></i>版本信息
+                <div class="modal-content ui-modal-content">
+                    <div class="modal-header ui-modal-header">
+                        <h5 class="modal-title fw-semibold mb-0">
+                            <i class="bi bi-info-circle me-2 text-primary"></i>版本信息
                         </h5>
-                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
-                    <div class="modal-body py-4" style="background: linear-gradient(180deg, #f0f4ff 0%, #f8fafc 100%); max-height: 70vh;">
+                    <div class="modal-body ui-modal-body" style="max-height: 70vh;">
                         <!-- 当前版本 -->
-                        <div class="mb-4">
-                            <h6 style="color: #444; font-size: 16px; font-weight: 600;"><i class="bi bi-tag me-2"></i>当前版本</h6>
-                            <div class="p-3 rounded-3" style="background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-                                <h4 class="mb-0" style="color: #5a67d8; font-size: 24px;">${version}</h4>
+                        <div class="mb-3">
+                            <h6 class="fw-semibold mb-2"><i class="bi bi-tag me-2"></i>当前版本</h6>
+                            <div class="ui-surface-box">
+                                <h4 class="mb-0 fw-semibold">${version}</h4>
                             </div>
                         </div>
                         
                         <!-- 版本介绍 -->
-                        <div class="mb-4">
-                            <h6 style="color: #444; font-size: 16px; font-weight: 600;"><i class="bi bi-star me-2"></i>版本介绍</h6>
-                            <div class="p-3 rounded-3" style="background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-                                <div style="font-size: 15px; line-height: 1.7; color: #555;">
+                        <div class="mb-3">
+                            <h6 class="fw-semibold mb-2"><i class="bi bi-star me-2"></i>版本介绍</h6>
+                            <div class="ui-surface-box">
+                                <div class="small" style="line-height: 1.7;">
                                     <i class="bi bi-check-circle-fill text-success me-2"></i>
                                     <strong>说明</strong>：${intro}
                                 </div>
@@ -23193,66 +23211,66 @@ async function showHotUpdateConfirmDialog(updateInfo) {
         const modalHtml = `
             <div class="modal fade" id="hotUpdateConfirmModal" tabindex="-1">
                 <div class="modal-dialog modal-dialog-centered">
-                    <div class="modal-content" style="border: none; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.15);">
-                        <div class="modal-header py-3" style="background: linear-gradient(135deg, #28a745 0%, #20c997 100%); border: none;">
-                            <h5 class="modal-title mb-0" style="color: #fff; font-weight: 600; font-size: 18px;">
-                                <i class="bi bi-cloud-download me-2"></i>确认热更新
+                    <div class="modal-content ui-modal-content">
+                        <div class="modal-header ui-modal-header">
+                            <h5 class="modal-title mb-0 fw-semibold">
+                                <i class="bi bi-cloud-download me-2 text-primary"></i>确认热更新
                             </h5>
-                            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                         </div>
-                        <div class="modal-body py-4 px-4" style="background: linear-gradient(180deg, #f0fff4 0%, #f8fafc 100%);">
-                            <div class="d-flex align-items-center justify-content-between mb-3 p-3 rounded-3" style="background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
+                        <div class="modal-body ui-modal-body">
+                            <div class="d-flex align-items-center justify-content-between mb-3 ui-surface-box">
                                 <div>
-                                    <div style="color: #666; font-size: 14px;">当前版本</div>
-                                    <div style="font-size: 18px; font-weight: 600; color: #6c757d;">${updateInfo.current_version}</div>
+                                    <div class="text-muted small">当前版本</div>
+                                    <div class="fs-6 fw-semibold">${updateInfo.current_version}</div>
                                 </div>
-                                <i class="bi bi-arrow-right" style="color: #28a745; font-size: 1.5rem;"></i>
-                                <div>
-                                    <div style="color: #28a745; font-size: 14px;">目标版本</div>
-                                    <div style="font-size: 18px; font-weight: 600; color: #28a745;">${updateInfo.new_version}</div>
+                                <i class="bi bi-arrow-right text-muted"></i>
+                                <div class="text-end">
+                                    <div class="text-success small">目标版本</div>
+                                    <div class="fs-6 fw-semibold text-success">${updateInfo.new_version}</div>
                                 </div>
                             </div>
                             
-                            <div class="mb-3 p-3 rounded-3" style="background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span style="color: #666;"><i class="bi bi-files me-1"></i>更新文件数</span>
-                                    <span style="font-weight: 600; color: #333;">${updateInfo.files_count} 个</span>
+                            <div class="mb-3 ui-surface-box">
+                                <div class="d-flex justify-content-between align-items-center mb-2 small">
+                                    <span class="text-muted"><i class="bi bi-files me-1"></i>更新文件数</span>
+                                    <span class="fw-semibold">${updateInfo.files_count} 个</span>
                                 </div>
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span style="color: #666;"><i class="bi bi-trash me-1"></i>删除旧文件数</span>
-                                    <span style="font-weight: 600; color: #333;">${deletedCount} 个</span>
+                                <div class="d-flex justify-content-between align-items-center mb-2 small">
+                                    <span class="text-muted"><i class="bi bi-trash me-1"></i>删除旧文件数</span>
+                                    <span class="fw-semibold">${deletedCount} 个</span>
                                 </div>
-                                <div class="d-flex justify-content-between align-items-center">
-                                    <span style="color: #666;"><i class="bi bi-hdd me-1"></i>下载大小</span>
-                                    <span style="font-weight: 600; color: #333;">${totalSizeKB} KB</span>
+                                <div class="d-flex justify-content-between align-items-center small">
+                                    <span class="text-muted"><i class="bi bi-hdd me-1"></i>下载大小</span>
+                                    <span class="fw-semibold">${totalSizeKB} KB</span>
                                 </div>
                             </div>
                             
                             <div class="mb-3">
-                                <div style="color: #444; font-size: 14px; font-weight: 600; margin-bottom: 8px;">
+                                <div class="small fw-semibold mb-2">
                                     <i class="bi bi-list-check me-1"></i>将更新以下文件：
                                 </div>
-                                <div style="max-height: 150px; overflow-y: auto; background: #f8f9fa; border-radius: 8px; padding: 12px;">
-                                    <ul class="list-unstyled mb-0" style="font-size: 13px;">
+                                <div class="ui-surface-box" style="max-height: 150px; overflow-y: auto;">
+                                    <ul class="list-unstyled mb-0 small">
                                         ${filesInfo}
                                     </ul>
                                 </div>
                             </div>
                             ${deleteSection}
                             
-                            <div class="rounded-3 p-3" style="background: linear-gradient(135deg, #fff3cd, #ffeeba); color: #856404; font-size: 14px;">
+                            <div class="ui-callout ui-callout-warning">
                                 <i class="bi bi-exclamation-triangle me-2"></i>
                                 <strong>提示：</strong>更新和删除前都会自动备份原文件，如遇问题可恢复。
                             </div>
                         </div>
-                        <div class="modal-footer py-3" style="background: #fff; border-top: 1px solid #e8ecf0;">
-                            <button type="button" class="btn btn-link text-decoration-none me-auto px-0" style="color: #6c757d;" id="hotUpdateIgnoreBtn">
+                        <div class="modal-footer ui-modal-footer">
+                            <button type="button" class="btn btn-link text-decoration-none me-auto px-0 text-muted" id="hotUpdateIgnoreBtn">
                                 忽略此版本
                             </button>
-                            <button type="button" class="btn" style="background: #f0f0f0; color: #666; border: none; font-size: 15px; padding: 8px 20px;" data-bs-dismiss="modal" id="hotUpdateCancelBtn">
+                            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" id="hotUpdateCancelBtn">
                                 本次跳过
                             </button>
-                            <button type="button" class="btn" style="background: linear-gradient(135deg, #28a745, #20c997); color: #fff; border: none; font-size: 15px; padding: 8px 20px;" id="hotUpdateConfirmBtn">
+                            <button type="button" class="btn btn-primary" id="hotUpdateConfirmBtn">
                                 <i class="bi bi-check-lg me-1"></i>立即更新
                             </button>
                         </div>
@@ -23312,13 +23330,13 @@ function showHotUpdateProgress() {
     const modalHtml = `
         <div class="modal fade" id="hotUpdateProgressModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
             <div class="modal-dialog modal-dialog-centered modal-sm">
-                <div class="modal-content" style="border: none; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.15);">
-                    <div class="modal-body py-4 px-4 text-center" style="background: linear-gradient(180deg, #f0f4ff 0%, #f8fafc 100%);">
-                        <div class="spinner-border text-primary mb-3" role="status" style="width: 3rem; height: 3rem;">
+                <div class="modal-content ui-modal-content">
+                    <div class="modal-body ui-modal-body text-center py-4">
+                        <div class="spinner-border text-primary mb-3" role="status" style="width: 2.5rem; height: 2.5rem;">
                             <span class="visually-hidden">Loading...</span>
                         </div>
-                        <h5 style="color: #333; font-weight: 600;">正在更新...</h5>
-                        <p id="hotUpdateProgressText" style="color: #666; font-size: 14px; margin-bottom: 0;">正在下载更新文件</p>
+                        <h6 class="fw-semibold mb-1">正在更新...</h6>
+                        <p id="hotUpdateProgressText" class="text-muted small mb-0">正在下载更新文件</p>
                     </div>
                 </div>
             </div>
@@ -23358,37 +23376,35 @@ function showHotUpdateRestartDialog(updateData) {
     const modalHtml = `
         <div class="modal fade" id="hotUpdateRestartModal" tabindex="-1">
             <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content" style="border: none; border-radius: 14px; overflow: hidden; box-shadow: 0 8px 32px rgba(0,0,0,0.15);">
-                    <div class="modal-header py-3" style="background: linear-gradient(135deg, #ffc107 0%, #ff9800 100%); border: none;">
-                        <h5 class="modal-title mb-0" style="color: #fff; font-weight: 600; font-size: 18px;">
-                            <i class="bi bi-arrow-repeat me-2"></i>更新完成，需要重启
+                <div class="modal-content ui-modal-content">
+                    <div class="modal-header ui-modal-header">
+                        <h5 class="modal-title mb-0 fw-semibold">
+                            <i class="bi bi-arrow-repeat me-2 text-warning"></i>更新完成，需要重启
                         </h5>
-                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
-                    <div class="modal-body py-4 px-4" style="background: linear-gradient(180deg, #fffbf0 0%, #f8fafc 100%);">
-                        <div class="text-center mb-4">
-                            <i class="bi bi-check-circle-fill" style="font-size: 64px; color: #28a745;"></i>
+                    <div class="modal-body ui-modal-body">
+                        <div class="text-center mb-3">
+                            <i class="bi bi-check-circle-fill text-success" style="font-size: 3rem;"></i>
                         </div>
                         
-                        <div class="mb-3 p-3 rounded-3" style="background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-                            <p style="color: #333; font-size: 16px; margin-bottom: 8px;">
-                                <strong>更新成功！</strong>
-                            </p>
-                            <p style="color: #666; font-size: 14px; margin-bottom: 0;">
+                        <div class="mb-3 ui-surface-box">
+                            <p class="fw-semibold mb-1">更新成功！</p>
+                            <p class="text-muted small mb-0">
                                 共更新 <strong>${updateData.updated_files.length}</strong> 个文件到版本 <strong>${updateData.new_version}</strong>
                             </p>
                         </div>
                         
-                        <div class="rounded-3 p-3" style="background: linear-gradient(135deg, #fff3cd, #ffeeba); color: #856404; font-size: 14px;">
+                        <div class="ui-callout ui-callout-warning">
                             <i class="bi bi-exclamation-triangle me-2"></i>
                             <strong>注意：</strong>部分更新的文件需要重启应用才能生效。
                         </div>
                     </div>
-                    <div class="modal-footer py-3" style="background: #fff; border-top: 1px solid #e8ecf0;">
-                        <button type="button" class="btn" style="background: #f0f0f0; color: #666; border: none; font-size: 15px; padding: 8px 20px;" data-bs-dismiss="modal">
+                    <div class="modal-footer ui-modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
                             稍后重启
                         </button>
-                        <button type="button" class="btn" style="background: linear-gradient(135deg, #ffc107, #ff9800); color: #fff; border: none; font-size: 15px; padding: 8px 20px;" onclick="restartApplication()">
+                        <button type="button" class="btn btn-primary" onclick="restartApplication()">
                             <i class="bi bi-arrow-repeat me-1"></i>立即重启
                         </button>
                     </div>
@@ -24012,6 +24028,9 @@ async function selectChatAccount(cookieId) {
     if (placeholder) placeholder.classList.remove('d-none');
     if (active) active.classList.add('d-none');
     hideReplyPanel();
+    if (window.innerWidth <= 768) {
+        setChatMobilePane('sessions');
+    }
     await refreshChatAccounts();
     await refreshChatSessions();
 }
@@ -24216,6 +24235,9 @@ async function selectChatSession(session) {
     const active = document.getElementById('chatActiveArea');
     if (placeholder) placeholder.classList.add('d-none');
     if (active) active.classList.remove('d-none');
+    if (window.innerWidth <= 768) {
+        setChatMobilePane('chat');
+    }
 
     const headerName = document.getElementById('chatHeaderName');
     if (headerName) headerName.textContent = chatCurrentSenderName;

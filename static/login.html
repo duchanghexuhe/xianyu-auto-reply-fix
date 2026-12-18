@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>登录 - 闲鱼管理系统</title>
-  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
   <link rel="stylesheet" href="/static/lib/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="/static/lib/bootstrap-icons/bootstrap-icons.css">
   <script>
@@ -235,7 +235,8 @@
 
     @media (max-width: 480px) {
       body {
-        padding: 14px 12px;
+        min-height: 100dvh;
+        padding: max(14px, env(safe-area-inset-top, 14px)) 12px max(18px, env(safe-area-inset-bottom, 18px));
       }
 
       .login-header {
@@ -248,6 +249,11 @@
 
       .form-control {
         font-size: 16px;
+        min-height: 44px;
+      }
+
+      .btn-login {
+        min-height: 44px;
       }
     }
   </style>
@@ -255,7 +261,7 @@
 <body>
   <div class="login-container">
     <div class="login-header">
-      <img src="/static/favicon.png" alt="Logo" height="64" class="mb-3">
+      <img src="/static/logo.svg" alt="Logo" width="56" height="56" class="mb-3">
       <h2>欢迎登录</h2>
       <p>闲鱼管理系统</p>
     </div>
