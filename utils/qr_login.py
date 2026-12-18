@@ -4,11 +4,14 @@
 基于API接口实现二维码生成和Cookie获取（参照myfish-main项目）
 """
 
+import os
 import asyncio
+import base64
 import time
 import uuid
 import json
 import re
+from io import BytesIO
 from random import random
 from typing import Optional, Dict, Any
 import httpx
@@ -19,6 +22,13 @@ import hashlib
 from urllib.parse import urlparse
 
 from utils.image_utils import image_manager
+from utils.browser_state_store import extract_flat_cookie_dict, inspect_storage_state_summary
+from utils.browser_engine import (
+    get_async_playwright_factory,
+    get_profile_dir,
+    launch_account_persistent_context,
+    promote_temp_profile,
+)
 
 
 def generate_headers():
@@ -65,7 +75,11 @@ class QRLoginSession:
         self.verification_url = None  # 风控验证URL
         self.screenshot_path = None  # 风控验证截图
         self.verification_task = None  # 风控验证页面保持任务
-        self.success_source = None  # 登录成功来源: api/browser
+        self.success_source = None  # 登录成功来源: api/browser/browser_qr
+        self.storage_state: Optional[Dict[str, Any]] = None  # 完整浏览器多域上下文状态
+        self.browser_qr_task: Optional[asyncio.Task] = None  # Playwright扫码登录后台任务
+        self.qr_ready_event: asyncio.Event = asyncio.Event()
+        self.qr_init_error: Optional[str] = None
 
     def is_expired(self) -> bool:
         """检查是否过期"""
@@ -375,9 +389,337 @@ class QRLoginManager:
             task.cancel()
         session.verification_task = None
 
+        browser_task = session.browser_qr_task
+        if browser_task and not browser_task.done():
+            browser_task.cancel()
+        session.browser_qr_task = None
+
         if session.screenshot_path:
             image_manager.delete_image(session.screenshot_path)
             session.screenshot_path = None
+
+    @staticmethod
+    def _render_qr_code_data_url(qr_content: str) -> str:
+        """将二维码内容渲染为 data:image/png;base64,..."""
+        qr = qrcode.QRCode(
+            version=5,
+            error_correction=qrcode.constants.ERROR_CORRECT_L,
+            box_size=10,
+            border=2,
+        )
+        qr.add_data(qr_content)
+        qr.make()
+        qr_img = qr.make_image()
+        buffer = BytesIO()
+        qr_img.save(buffer, format='PNG')
+        qr_base64 = base64.b64encode(buffer.getvalue()).decode('ascii')
+        return f"data:image/png;base64,{qr_base64}"
+
+    def _evict_stale_browser_sessions(self, max_active: int = 2):
+        """清理已过期或过多的浏览器扫码会话，避免容器内堆积 Chromium 进程"""
+        self.cleanup_expired_sessions()
+        active_browser_sessions = [
+            (sid, s) for sid, s in self.sessions.items()
+            if s.browser_qr_task and not s.browser_qr_task.done()
+        ]
+        if len(active_browser_sessions) >= max_active:
+            active_browser_sessions.sort(key=lambda item: item[1].created_time)
+            to_evict = active_browser_sessions[: len(active_browser_sessions) - max_active + 1]
+            for sid, sess in to_evict:
+                logger.info(f"清理旧的浏览器扫码会话以释放资源: {sid}")
+                sess.status = 'expired'
+                self._cleanup_session_assets(sess)
+
+    async def _try_switch_to_qr_tab(self, page) -> None:
+        """尝试在闲鱼登录页/iframe中切换到二维码登录标签"""
+        qr_selectors = [
+            '.icon-qrcode',
+            '.qrcode-login-tab-item',
+            '.login-switch-tab .icon-qrcode',
+            '[class*="qrcode-tab"]',
+            '[class*="qr-switch"]',
+            'text=扫码登录',
+            'text=立即登录',
+        ]
+        targets = [page] + list(page.frames)
+        for frame in targets:
+            for selector in qr_selectors:
+                try:
+                    el = await frame.query_selector(selector)
+                    if el and await el.is_visible():
+                        await el.click(timeout=2000)
+                        await asyncio.sleep(0.5)
+                        return
+                except Exception:
+                    continue
+
+    async def _try_screenshot_qr_element(self, page) -> Optional[str]:
+        """当未能通过网络拦截拿到 codeContent 时，直接截取页面上的二维码元素"""
+        qr_img_selectors = [
+            '.qrcode-img canvas',
+            '.qrcode-img img',
+            '#qrcode-img canvas',
+            '#qrcode-img img',
+            'canvas[class*="qr"]',
+            'img[src*="qrcode"]',
+        ]
+        targets = list(page.frames) + [page]
+        for frame in targets:
+            for selector in qr_img_selectors:
+                try:
+                    el = await frame.query_selector(selector)
+                    if el and await el.is_visible():
+                        png_bytes = await el.screenshot(timeout=3000)
+                        if png_bytes and len(png_bytes) > 200:
+                            b64 = base64.b64encode(png_bytes).decode('ascii')
+                            return f"data:image/png;base64,{b64}"
+                except Exception:
+                    continue
+        return None
+
+    async def _run_browser_qr_login(self, session_id: str):
+        """使用 Playwright 打开官方闲鱼登录页进行扫码登录，完整捕获多域 Cookie 与 storage_state"""
+        session = self.sessions.get(session_id)
+        if not session:
+            return
+
+        playwright = None
+        context = None
+        page = None
+        temp_profile_id = f"_qr_{session_id[:12]}"
+        temp_profile_dir = get_profile_dir(temp_profile_id)
+        login_succeeded_unb: Optional[str] = None
+
+        confirmed_at: Optional[float] = None
+        need_verification_screenshot = False
+        navigated_im_after_confirm = False
+
+        try:
+            async_playwright_factory, engine_name = get_async_playwright_factory()
+
+            logger.info(f"开始启动 {engine_name} 官方扫码登录会话: {session_id}")
+            playwright = await async_playwright_factory().start()
+
+            proxy_cfg = {'server': self.proxy} if self.proxy else None
+            context = await launch_account_persistent_context(
+                playwright,
+                temp_profile_id,
+                engine_name=engine_name,
+                proxy=proxy_cfg,
+                viewport={'width': 1280, 'height': 800},
+                seed_from_storage_state=False,
+            )
+
+            async def _on_response(response):
+                nonlocal confirmed_at, need_verification_screenshot
+                url = response.url or ''
+                if 'newlogin/qrcode/generate.do' in url:
+                    try:
+                        payload = await response.json()
+                        data = payload.get('content', {}).get('data', {}) if isinstance(payload, dict) else {}
+                        code_content = data.get('codeContent')
+                        if code_content and not session.qr_code_url:
+                            session.qr_content = code_content
+                            session.qr_code_url = self._render_qr_code_data_url(code_content)
+                            session.status = 'waiting'
+                            session.qr_ready_event.set()
+                            logger.info(f"Playwright 扫码登录成功拦截官方二维码: {session_id}")
+                    except Exception as e:
+                        logger.debug(f"解析 generate.do 响应失败: {session_id}, {e}")
+                elif 'newlogin/qrcode/query.do' in url:
+                    try:
+                        payload = await response.json()
+                        data = payload.get('content', {}).get('data', {}) if isinstance(payload, dict) else {}
+                        qr_status = str(data.get('qrCodeStatus') or '').upper()
+                        if qr_status == 'SCANED':
+                            if session.status == 'waiting':
+                                session.status = 'scanned'
+                                logger.info(f"Playwright 扫码登录：二维码已扫描，等待确认: {session_id}")
+                        elif qr_status == 'CONFIRMED':
+                            if data.get('iframeRedirect') is True:
+                                session.status = 'verification_required'
+                                session.verification_url = data.get('iframeRedirectUrl')
+                                session.expire_time = max(session.expire_time, 600)
+                                need_verification_screenshot = True
+                                logger.warning(
+                                    f"Playwright 扫码登录：账号触发二次验证: {session_id}, "
+                                    f"URL: {session.verification_url}"
+                                )
+                            else:
+                                if confirmed_at is None:
+                                    confirmed_at = time.time()
+                                    logger.info(
+                                        f"Playwright 扫码登录：手机已确认，等待官方回调与长效Cookie落盘: {session_id}"
+                                    )
+                        elif qr_status == 'EXPIRED':
+                            if session.status not in {'success', 'verification_required'} and confirmed_at is None:
+                                session.status = 'expired'
+                                logger.info(f"Playwright 扫码登录：二维码已过期: {session_id}")
+                        elif qr_status in {'CANCELED', 'CANCELLED'}:
+                            if session.status not in {'success', 'verification_required'} and confirmed_at is None:
+                                session.status = 'cancelled'
+                                logger.info(f"Playwright 扫码登录：用户取消登录: {session_id}")
+                    except Exception as e:
+                        logger.debug(f"解析 query.do 响应失败: {session_id}, {e}")
+
+            context.on('response', _on_response)
+            page = await context.new_page()
+
+            # 打开官方 IM 页面，自动触发 passport.goofish.com 登录弹窗
+            try:
+                await page.goto('https://www.goofish.com/im', wait_until='domcontentloaded', timeout=30000)
+            except Exception as nav_e:
+                logger.warning(f"Playwright 扫码登录打开 www.goofish.com/im 超时/异常，尝试直达登录页: {nav_e}")
+
+            # 等待 generate.do 拦截到二维码
+            try:
+                await asyncio.wait_for(session.qr_ready_event.wait(), timeout=6.0)
+            except asyncio.TimeoutError:
+                await self._try_switch_to_qr_tab(page)
+                try:
+                    await asyncio.wait_for(session.qr_ready_event.wait(), timeout=4.0)
+                except asyncio.TimeoutError:
+                    # 降级：直接访问官方 mini_login.htm（qrCodeFirst=true）
+                    mini_url = (
+                        f"{self.api_mini_login}?lang=zh_cn&appName=xianyu&appEntrance=web"
+                        f"&styleType=vertical&bizParams=&notLoadSsoView=false&notKeepLogin=false"
+                        f"&isMobile=false&qrCodeFirst=true&fromSite=77"
+                        f"&redirectUrl=https%3A%2F%2Fwww.goofish.com%2Fim"
+                    )
+                    logger.info(f"Playwright 扫码登录切换至 mini_login.htm 获取二维码: {session_id}")
+                    try:
+                        await page.goto(mini_url, wait_until='domcontentloaded', timeout=25000)
+                    except Exception as mini_e:
+                        logger.warning(f"打开 mini_login.htm 异常: {mini_e}")
+                    try:
+                        await asyncio.wait_for(session.qr_ready_event.wait(), timeout=6.0)
+                    except asyncio.TimeoutError:
+                        # 最后兜底：直接截取页面二维码元素
+                        data_url = await self._try_screenshot_qr_element(page)
+                        if data_url:
+                            session.qr_code_url = data_url
+                            session.status = 'waiting'
+                            session.qr_ready_event.set()
+                            logger.info(f"Playwright 扫码登录通过元素截图获取二维码: {session_id}")
+                        else:
+                            session.qr_init_error = "未能在官方页面捕获到登录二维码"
+                            session.qr_ready_event.set()
+                            return
+
+            # 主等待循环：保持浏览器存活直至登录成功/过期/取消
+            im_settled_at: Optional[float] = None
+            while True:
+                current_session = self.sessions.get(session_id)
+                if not current_session:
+                    break
+                if current_session.status in {'expired', 'cancelled', 'success'}:
+                    break
+                if current_session.is_expired():
+                    current_session.status = 'expired'
+                    break
+
+                if need_verification_screenshot:
+                    need_verification_screenshot = False
+                    try:
+                        await asyncio.sleep(2.0)
+                        screenshot_bytes = await page.screenshot(full_page=True)
+                        if screenshot_bytes:
+                            screenshot_path = image_manager.save_image(screenshot_bytes)
+                            if screenshot_path:
+                                if current_session.screenshot_path and current_session.screenshot_path != screenshot_path:
+                                    image_manager.delete_image(current_session.screenshot_path)
+                                current_session.screenshot_path = screenshot_path
+                                logger.info(
+                                    f"Playwright 扫码登录二次验证截图已保存: {session_id}, 路径: {screenshot_path}"
+                                )
+                    except Exception as shot_e:
+                        logger.warning(f"Playwright 扫码登录截取二次验证页面失败: {shot_e}")
+
+                # 检查浏览器上下文是否已完成登录
+                raw_cookies = await context.cookies()
+                flat_cookies = extract_flat_cookie_dict(raw_cookies)
+                has_login = self._has_completed_login_cookies(flat_cookies)
+                has_havana = bool(flat_cookies.get('havana_lgc2_77'))
+                has_mh5tk = bool(flat_cookies.get('_m_h5_tk'))
+                on_im_page = self._is_logged_in_url(page.url)
+
+                if confirmed_at is not None or has_login:
+                    if confirmed_at is None:
+                        confirmed_at = time.time()
+                    elapsed_since_confirm = time.time() - confirmed_at
+
+                    # 如果确认后超过 3 秒还没跳回 www.goofish.com/im，在同一上下文中主动访问以补齐 IM/MTOP Cookie
+                    if not on_im_page and elapsed_since_confirm >= 3.0 and not navigated_im_after_confirm:
+                        navigated_im_after_confirm = True
+                        try:
+                            logger.info(
+                                f"Playwright 扫码登录确认后主动跳转 www.goofish.com/im 以完成业务Cookie初始化: {session_id}"
+                            )
+                            await page.goto('https://www.goofish.com/im', wait_until='domcontentloaded', timeout=25000)
+                            await asyncio.sleep(2.0)
+                        except Exception as goto_e:
+                            logger.warning(f"确认后跳转 www.goofish.com/im 异常: {goto_e}")
+                        continue
+
+                    if on_im_page and im_settled_at is None:
+                        im_settled_at = time.time()
+
+                    # 满足以下任一条件即可收口导出完整 storage_state：
+                    # 1. 已在 IM 页且同时拿到了 havana_lgc2_77 + _m_h5_tk + 核心 Cookie
+                    # 2. 已在 IM 页等待 >= 4 秒且核心 Cookie 已就绪
+                    # 3. 确认后已等待 >= 12 秒且核心 Cookie 已就绪
+                    ready_to_finish = False
+                    if has_login and on_im_page and has_havana and has_mh5tk:
+                        ready_to_finish = True
+                    elif has_login and im_settled_at is not None and (time.time() - im_settled_at) >= 4.0:
+                        ready_to_finish = True
+                    elif has_login and elapsed_since_confirm >= 12.0:
+                        ready_to_finish = True
+
+                    if ready_to_finish:
+                        storage_state = await context.storage_state()
+                        final_flat = extract_flat_cookie_dict(storage_state)
+                        summary = inspect_storage_state_summary(storage_state)
+                        logger.info(
+                            f"Playwright 扫码登录完整会话已导出: {session_id}, "
+                            f"summary={summary}"
+                        )
+                        current_session.storage_state = storage_state
+                        if self._mark_session_success(
+                            current_session,
+                            final_flat,
+                            'browser_qr',
+                            require_complete_cookies=True,
+                        ):
+                            login_succeeded_unb = current_session.unb
+                            break
+
+                await asyncio.sleep(0.8)
+
+        except asyncio.CancelledError:
+            logger.info(f"Playwright 扫码登录任务已取消: {session_id}")
+            raise
+        except Exception as e:
+            logger.error(f"Playwright 扫码登录异常: {session_id}, 错误: {e}")
+            if session and not session.qr_ready_event.is_set():
+                session.qr_init_error = str(e)
+                session.qr_ready_event.set()
+        finally:
+            for obj, method in ((page, 'close'), (context, 'close'), (playwright, 'stop')):
+                if obj is not None:
+                    try:
+                        await asyncio.wait_for(getattr(obj, method)(), timeout=5.0)
+                    except Exception:
+                        pass
+            if login_succeeded_unb:
+                promote_temp_profile(temp_profile_dir, login_succeeded_unb)
+            else:
+                import shutil
+                shutil.rmtree(temp_profile_dir, ignore_errors=True)
+            latest = self.sessions.get(session_id)
+            if latest:
+                latest.browser_qr_task = None
+            logger.info(f"Playwright 扫码登录浏览器已关闭: {session_id}")
 
     async def _get_mh5tk(self, session: QRLoginSession) -> dict:
         """获取m_h5_tk和m_h5_tk_enc"""
@@ -479,7 +821,52 @@ class QRLoginManager:
                 raise
     
     async def generate_qr_code(self) -> Dict[str, Any]:
-        """生成二维码"""
+        """生成二维码（默认走 Playwright 官方扫码页以获取完整长效 Cookie，失败自动降级到 API 模式）"""
+        qr_mode = os.getenv('XIANYU_QR_LOGIN_MODE', 'browser').strip().lower()
+        if qr_mode != 'api':
+            browser_result = await self._generate_qr_code_browser()
+            if browser_result.get('success'):
+                return browser_result
+            logger.warning(
+                f"Playwright 官方扫码登录初始化失败，自动降级为 API 扫码模式: "
+                f"{browser_result.get('message', '未知原因')}"
+            )
+        return await self._generate_qr_code_api()
+
+    async def _generate_qr_code_browser(self) -> Dict[str, Any]:
+        """方案 B：通过 Playwright 打开官方页面生成二维码并保持上下文直至登录完成"""
+        session_id = str(uuid.uuid4())
+        session = QRLoginSession(session_id)
+        try:
+            self._evict_stale_browser_sessions(max_active=2)
+            self.sessions[session_id] = session
+            session.browser_qr_task = asyncio.create_task(self._run_browser_qr_login(session_id))
+
+            await asyncio.wait_for(session.qr_ready_event.wait(), timeout=25.0)
+
+            if session.qr_code_url and not session.qr_init_error:
+                return {
+                    'success': True,
+                    'session_id': session_id,
+                    'qr_code_url': session.qr_code_url,
+                    'mode': 'browser',
+                }
+
+            err_msg = session.qr_init_error or '未能获取官方二维码'
+            self._cleanup_session_assets(session)
+            self.sessions.pop(session_id, None)
+            return {'success': False, 'message': err_msg}
+        except asyncio.TimeoutError:
+            self._cleanup_session_assets(session)
+            self.sessions.pop(session_id, None)
+            return {'success': False, 'message': 'Playwright 打开官方扫码页超时'}
+        except Exception as e:
+            self._cleanup_session_assets(session)
+            self.sessions.pop(session_id, None)
+            return {'success': False, 'message': str(e)}
+
+    async def _generate_qr_code_api(self) -> Dict[str, Any]:
+        """兼容降级：纯 API 方式生成二维码"""
         try:
             # 创建新的会话
             session_id = str(uuid.uuid4())
@@ -728,14 +1115,18 @@ class QRLoginManager:
             del self.sessions[session_id]
             logger.info(f"清理过期会话: {session_id}")
 
-    def get_session_cookies(self, session_id: str) -> Optional[Dict[str, str]]:
-        """获取会话Cookie"""
+    def get_session_cookies(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """获取会话Cookie（含可选的完整 Playwright storage_state）"""
         session = self.sessions.get(session_id)
         if session and session.status == 'success':
-            return {
+            result: Dict[str, Any] = {
                 'cookies': self._cookie_marshal(session.cookies),
-                'unb': session.unb
+                'unb': session.unb,
+                'source': session.success_source,
             }
+            if session.storage_state:
+                result['storage_state'] = session.storage_state
+            return result
         return None
 
 # 全局二维码登录管理器实例

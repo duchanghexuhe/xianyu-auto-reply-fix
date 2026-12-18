@@ -5993,13 +5993,14 @@ class XianyuLive:
                     
                     logger.info(f'[{msg_time}] 【{self.cookie_id}】[{msg_id}] ✅ 简化消息自动发货完成')
                 else:
-                    logger.warning(f'[{msg_time}] 【{self.cookie_id}】[{msg_id}] ❌ 未找到匹配的发货规则或获取发货内容失败')
+                    failure_reason = delivery_error or '未找到匹配的发货规则或获取发货内容失败'
+                    logger.warning(f'[{msg_time}] 【{self.cookie_id}】[{msg_id}] ❌ {failure_reason}')
                     self._record_delivery_log(
                         order_id=order_id,
                         item_id=item_id,
                         buyer_id=user_id,
                         status='failed',
-                        reason=delivery_error or '未找到匹配的发货规则或获取发货内容失败',
+                        reason=failure_reason,
                         channel='auto',
                         rule_meta=delivery_rule_meta
                     )
@@ -6007,7 +6008,7 @@ class XianyuLive:
                         send_user_name="买家",
                         send_user_id=user_id,
                         item_id=item_id,
-                        error_message="未找到匹配的发货规则或获取发货内容失败",
+                        error_message=failure_reason,
                         chat_id=chat_id,
                         order_id=order_id
                     )
@@ -7422,7 +7423,7 @@ class XianyuLive:
         ret_text_lower = ret_text.lower()
         return any(keyword.lower() in ret_text_lower for keyword in auth_keywords)
 
-    async def keep_session_alive(self) -> bool:
+    async def keep_session_alive(self, reload_from_db: bool = True) -> bool:
         """使用 loginuser.get 轻量维持网页登录态。"""
         self.last_session_keepalive_status = "started"
         self.last_session_keepalive_error_message = None
@@ -7431,7 +7432,8 @@ class XianyuLive:
             if not self.session:
                 await self.create_session()
 
-            self._reload_latest_cookies_from_db("轻量保活前")
+            if reload_from_db:
+                self._reload_latest_cookies_from_db("轻量保活前")
 
             params = {
                 'jsv': '2.7.2',
@@ -8846,6 +8848,37 @@ class XianyuLive:
                     )
                 return True
             
+            # 梯队 1：优先通过持久化 Patchright 浏览器 Profile / storage_state 静默续期会话，
+            # 成功则无需密码登录、无需过滑块、也无需人工重新扫码。
+            if await self._try_storage_state_session_recovery(trigger_reason=trigger_reason):
+                if refresh_risk_log_id:
+                    self._update_risk_log(
+                        refresh_risk_log_id,
+                        session_id=risk_session_id,
+                        trigger_scene=trigger_scene,
+                        result_code='storage_state_recovery_success',
+                        processing_status='success',
+                        processing_result='通过持久化浏览器 Profile/storage_state 静默续期会话成功',
+                        duration_ms=max(0, int((time.time() - risk_log_started_at) * 1000)),
+                        event_meta=self._build_risk_event_meta(trigger_scene=trigger_scene, extra=base_event_meta),
+                    )
+                return True
+
+            # 梯队 2：若配置了 CookieCloud（例如公司常开 Edge 同步），在本地续期失败时作为梯队兜底拉取新鲜 Cookie
+            if await self._try_cookiecloud_session_recovery(trigger_reason=trigger_reason):
+                if refresh_risk_log_id:
+                    self._update_risk_log(
+                        refresh_risk_log_id,
+                        session_id=risk_session_id,
+                        trigger_scene=trigger_scene,
+                        result_code='cookiecloud_recovery_success',
+                        processing_status='success',
+                        processing_result='通过 CookieCloud 梯队兜底同步新鲜 Cookie 并验证通过',
+                        duration_ms=max(0, int((time.time() - risk_log_started_at) * 1000)),
+                        event_meta=self._build_risk_event_meta(trigger_scene=trigger_scene, extra=base_event_meta),
+                    )
+                return True
+
             username = account_info.get('username', '')
             password = account_info.get('password', '')
             show_browser = account_info.get('show_browser', False)
@@ -8869,6 +8902,14 @@ class XianyuLive:
                         duration_ms=max(0, int((time.time() - risk_log_started_at) * 1000)),
                         event_meta=self._build_risk_event_meta(trigger_scene=trigger_scene, extra=base_event_meta),
                     )
+                # 无账密且静默续期不可用/失败时，自动暂停账号并标记“待扫码登录”，
+                # 避免主循环每 59 秒无限重试刷爆日志与 risk_control_logs。
+                await self._pause_account_for_manual_verification(
+                    verification_type='login_page',
+                    error_message=f"检测到{trigger_reason}，未配置用户名或密码且无法自动续期，请重新扫码登录",
+                    pause_account=True,
+                    verification_context='missing_credentials',
+                )
                 return False
             
             # 使用集成的 Playwright 登录方法（无需猴子补丁）
@@ -11305,7 +11346,8 @@ class XianyuLive:
         """
         try:
             # 检查是否是正常的令牌过期，这种情况不需要发送通知
-            if notification_type != "token_scheduled_refresh_failed" and self._is_normal_token_expiry(error_message):
+            # 注意：token_scheduled_refresh_failed 和 no_credentials 属于明确无法自愈的告警，不能被当作正常过期吞掉
+            if notification_type not in ("token_scheduled_refresh_failed", "no_credentials") and self._is_normal_token_expiry(error_message):
                 logger.warning(f"检测到正常的令牌过期，跳过通知: {error_message}")
                 return
 
@@ -12906,24 +12948,22 @@ class XianyuLive:
             if method == 'POST' and params:
                 logger.warning(f"POST请求参数: {json.dumps(params, ensure_ascii=False)}")
 
-            # 确保session存在
-            if not self.session:
-                await self.create_session()
-
-            # 发起HTTP请求
+            # 发起HTTP请求（使用独立干净的Session，避免将闲鱼DEFAULT_HEADERS和Cookie透传给第三方发卡接口）
             timeout_obj = aiohttp.ClientTimeout(total=timeout)
 
-            if method == 'GET':
-                async with self.session.get(url, headers=headers, params=params, timeout=timeout_obj) as response:
-                    status_code = response.status
-                    response_text = await response.text()
-            elif method == 'POST':
-                async with self.session.post(url, headers=headers, json=params, timeout=timeout_obj) as response:
-                    status_code = response.status
-                    response_text = await response.text()
-            else:
+            if method not in ('GET', 'POST'):
                 logger.error(f"不支持的HTTP方法: {method}")
                 return None
+
+            async with aiohttp.ClientSession(timeout=timeout_obj) as api_session:
+                if method == 'GET':
+                    async with api_session.get(url, headers=headers, params=params, timeout=timeout_obj) as response:
+                        status_code = response.status
+                        response_text = await response.text()
+                else:
+                    async with api_session.post(url, headers=headers, json=params, timeout=timeout_obj) as response:
+                        status_code = response.status
+                        response_text = await response.text()
 
             if status_code == 200:
                 # 尝试解析JSON响应，如果失败则使用原始文本
@@ -12953,7 +12993,13 @@ class XianyuLive:
                 return None
 
         except (asyncio.TimeoutError, aiohttp.ClientError) as e:
-            logger.warning(f"API调用网络异常: {self._safe_str(e)}")
+            err_msg = self._safe_str(e).strip()
+            if isinstance(e, asyncio.TimeoutError):
+                req_timeout = locals().get('timeout', 10)
+                err_detail = f"TimeoutError(timeout={req_timeout}s)" + (f": {err_msg}" if err_msg else "")
+            else:
+                err_detail = f"{type(e).__name__}: {err_msg}" if err_msg else type(e).__name__
+            logger.warning(f"API调用网络异常: {err_detail}")
 
             # 网络异常也进行重试
             if retry_count < max_retries - 1:
@@ -12962,7 +13008,7 @@ class XianyuLive:
                 await asyncio.sleep(wait_time)
                 return await self._get_api_card_content(rule, order_id, item_id, buyer_id, spec_name, spec_value, retry_count + 1)
             else:
-                logger.error(f"API调用网络异常，已达到最大重试次数: {self._safe_str(e)}")
+                logger.error(f"API调用网络异常，已达到最大重试次数: {err_detail}")
                 return None
 
         except Exception as e:
@@ -14416,13 +14462,235 @@ class XianyuLive:
         logger.info(f"【{self.cookie_id}】Cookie刷新功能已{status}")
 
 
-    async def refresh_cookies_from_qr_login(self, qr_cookies_str: str, cookie_id: str = None, user_id: int = None):
+    async def _try_storage_state_session_recovery(self, trigger_reason: str = "Session过期") -> bool:
+        """
+        梯队 1：利用持久化的 Patchright 浏览器 Profile（及 storage_state）在有头 Xvfb 环境下
+        访问 www.goofish.com/im 静默续期短期会话 cookie2，避免掉线后强依赖密码登录或每日重新扫码。
+        """
+        from utils.browser_state_store import (
+            extract_flat_cookie_dict,
+            has_storage_state,
+            save_storage_state_dict,
+        )
+        from utils.browser_engine import (
+            get_async_playwright_factory,
+            get_profile_lock,
+            has_persistent_profile,
+            launch_account_persistent_context,
+        )
+
+        if not has_persistent_profile(self.cookie_id) and not has_storage_state(self.cookie_id):
+            return False
+
+        now = time.time()
+        last_attempt = getattr(self, '_last_storage_state_recovery_at', 0.0)
+        if now - last_attempt < 300:
+            logger.info(
+                f"【{self.cookie_id}】持久化浏览器静默续期处于 5 分钟冷却期，跳过重复尝试"
+            )
+            return False
+        self._last_storage_state_recovery_at = now
+
+        logger.info(
+            f"【{self.cookie_id}】检测到{trigger_reason}，启动梯队1（持久化浏览器 Profile）静默续期会话..."
+        )
+
+        playwright = None
+        context = None
+        previous_cookies = dict(self.cookies)
+        previous_cookies_str = self.cookies_str
+
+        async with get_profile_lock(self.cookie_id):
+            try:
+                async_playwright_factory, engine_name = get_async_playwright_factory()
+                playwright = await async_playwright_factory().start()
+
+                context = await launch_account_persistent_context(
+                    playwright,
+                    self.cookie_id,
+                    engine_name=engine_name,
+                    viewport={'width': 1280, 'height': 800},
+                    seed_from_storage_state=True,
+                )
+
+                page = context.pages[0] if context.pages else await context.new_page()
+                try:
+                    await page.goto('https://www.goofish.com/im', wait_until='domcontentloaded', timeout=20000)
+                except Exception as nav_e:
+                    logger.warning(f"【{self.cookie_id}】静默续期访问 IM 页面超时/异常: {self._safe_str(nav_e)}")
+
+                await asyncio.sleep(3.0)
+                try:
+                    await page.reload(wait_until='domcontentloaded', timeout=15000)
+                    await asyncio.sleep(2.0)
+                except Exception:
+                    pass
+
+                current_url = str(page.url or '')
+                if any(marker in current_url for marker in ('passport.goofish.com', 'mini_login', '/iv/')):
+                    logger.warning(
+                        f"【{self.cookie_id}】持久化浏览器静默续期被重定向至登录/验证页({current_url})，长效票据已失效"
+                    )
+                    return False
+
+                refreshed_state = await context.storage_state()
+                new_cookies_dict = extract_flat_cookie_dict(refreshed_state)
+                if not new_cookies_dict.get('unb') or not new_cookies_dict.get('cookie2'):
+                    logger.warning(f"【{self.cookie_id}】持久化浏览器静默续期后缺少 unb/cookie2，视为失败")
+                    return False
+
+                merge_result = self.protected_merge_cookie_dicts(self.cookies, new_cookies_dict)
+                if merge_result.get('missing_required_fields'):
+                    logger.warning(
+                        f"【{self.cookie_id}】持久化浏览器静默续期合并后缺失核心字段: "
+                        f"{merge_result.get('missing_required_fields')}"
+                    )
+                    return False
+
+                merged_cookies_dict = merge_result['merged_cookies_dict']
+                self._set_runtime_cookie_state(
+                    cookies_dict=merged_cookies_dict,
+                    source="storage_state_silent_recovery",
+                )
+
+                # 用真实 MTOP 轻量保活接口验证新会话是否已恢复有效（禁止从DB重载以免覆盖刚拿到的新Cookie）
+                alive = await self.keep_session_alive(reload_from_db=False)
+                if alive:
+                    save_storage_state_dict(self.cookie_id, refreshed_state)
+                    await self.update_config_cookies()
+                    logger.success(
+                        f"【{self.cookie_id}】✅ 梯队1（{engine_name} 持久化 Profile）静默续期会话成功（免密码/免滑块）"
+                    )
+                    return True
+
+                # 验证仍未通过，回滚运行时 Cookie，避免污染
+                self._set_runtime_cookie_state(
+                    cookies_str=previous_cookies_str,
+                    cookies_dict=previous_cookies,
+                    source="storage_state_silent_recovery_rollback",
+                )
+                logger.warning(
+                    f"【{self.cookie_id}】梯队1静默续期后轻量保活仍未通过，转入下一梯队处理"
+                )
+                return False
+            except Exception as e:
+                logger.warning(f"【{self.cookie_id}】梯队1静默续期异常: {self._safe_str(e)}")
+                self._set_runtime_cookie_state(
+                    cookies_str=previous_cookies_str,
+                    cookies_dict=previous_cookies,
+                    source="storage_state_silent_recovery_error_rollback",
+                )
+                return False
+            finally:
+                for obj, method in ((context, 'close'), (playwright, 'stop')):
+                    if obj is not None:
+                        try:
+                            await asyncio.wait_for(getattr(obj, method)(), timeout=10.0)
+                        except Exception:
+                            pass
+
+    async def _try_cookiecloud_session_recovery(self, trigger_reason: str = "Session过期") -> bool:
+        """
+        梯队 2：从 CookieCloud（如公司常开 Edge 浏览器插件）拉取最新闲鱼 Cookie 作为兜底恢复。
+        仅在梯队 1 失效时按需触发，避免不同 IP 之间高频互顶。
+        """
+        from utils.cookiecloud_sync import fetch_cookiecloud_cookies, is_cookiecloud_configured
+        from utils.browser_state_store import save_storage_state_dict
+
+        if not is_cookiecloud_configured():
+            return False
+
+        now = time.time()
+        last_attempt = getattr(self, '_last_cookiecloud_recovery_at', 0.0)
+        if now - last_attempt < 300:
+            logger.info(f"【{self.cookie_id}】CookieCloud 梯队兜底处于 5 分钟冷却期，跳过重复拉取")
+            return False
+        self._last_cookiecloud_recovery_at = now
+
+        target_unb = str(self.cookies.get('unb') or self.cookie_id).strip()
+        logger.info(f"【{self.cookie_id}】检测到{trigger_reason}，启动梯队2（CookieCloud）兜底拉取...")
+
+        synced = await fetch_cookiecloud_cookies(target_unb=target_unb)
+        if not synced:
+            return False
+
+        flat_cookies = synced.get('flat_cookies') or {}
+        old_cookie2 = self.cookies.get('cookie2', '')
+        new_cookie2 = flat_cookies.get('cookie2', '')
+        if old_cookie2 and new_cookie2 and old_cookie2 == new_cookie2:
+            logger.warning(
+                f"【{self.cookie_id}】CookieCloud 返回的 cookie2 与当前已失效的一致，跳过无效重试"
+            )
+            return False
+
+        previous_cookies = dict(self.cookies)
+        previous_cookies_str = self.cookies_str
+        try:
+            merge_result = self.protected_merge_cookie_dicts(self.cookies, flat_cookies)
+            if merge_result.get('missing_required_fields'):
+                logger.warning(
+                    f"【{self.cookie_id}】CookieCloud Cookie 合并后缺失核心字段: "
+                    f"{merge_result.get('missing_required_fields')}"
+                )
+                return False
+
+            self._set_runtime_cookie_state(
+                cookies_dict=merge_result['merged_cookies_dict'],
+                source="cookiecloud_fallback_recovery",
+            )
+
+            alive = await self.keep_session_alive(reload_from_db=False)
+            if alive:
+                from utils.browser_engine import get_profile_dir
+                import shutil
+                pw_cookies = synced.get('playwright_cookies') or []
+                if pw_cookies:
+                    save_storage_state_dict(self.cookie_id, {'cookies': pw_cookies, 'origins': []})
+                # 清理旧的过期 Chromium Profile，确保下次持久化浏览器启动时从最新 storage_state 重新灌入（含 havana_lgc2_77）
+                try:
+                    stale_profile = get_profile_dir(self.cookie_id)
+                    if stale_profile.exists():
+                        shutil.rmtree(stale_profile, ignore_errors=True)
+                except Exception:
+                    pass
+                # 设置冷却时间，避免恢复后 1 秒内立即触发 _refresh_cookies_via_browser
+                self.last_qr_cookie_refresh_time = time.time()
+                await self.update_config_cookies()
+                logger.success(
+                    f"【{self.cookie_id}】✅ 梯队2（CookieCloud）兜底恢复会话成功！"
+                )
+                return True
+
+            self._set_runtime_cookie_state(
+                cookies_str=previous_cookies_str,
+                cookies_dict=previous_cookies,
+                source="cookiecloud_fallback_rollback",
+            )
+            logger.warning(f"【{self.cookie_id}】CookieCloud 拉取的 Cookie 经保活验证未通过，已回滚")
+            return False
+        except Exception as e:
+            logger.warning(f"【{self.cookie_id}】CookieCloud 梯队兜底异常: {self._safe_str(e)}")
+            self._set_runtime_cookie_state(
+                cookies_str=previous_cookies_str,
+                cookies_dict=previous_cookies,
+                source="cookiecloud_fallback_error_rollback",
+            )
+            return False
+
+    async def refresh_cookies_from_qr_login(
+        self,
+        qr_cookies_str: str,
+        cookie_id: str = None,
+        user_id: int = None,
+        storage_state: Dict[str, Any] = None,
+    ):
         """使用扫码登录获取的cookie访问指定界面获取真实cookie并存入数据库
 
         Args:
             qr_cookies_str: 扫码登录获取的cookie字符串
             cookie_id: 可选的cookie ID，如果不提供则使用当前实例的cookie_id
             user_id: 可选的用户ID，如果不提供则使用当前实例的user_id
+            storage_state: 可选的完整 Playwright storage_state（来自官方浏览器扫码登录）
 
         Returns:
             bool: 成功返回True，失败返回False
@@ -14436,6 +14704,11 @@ class XianyuLive:
             import asyncio
             from playwright.async_api import async_playwright
             from utils.xianyu_utils import trans_cookies
+            from utils.browser_state_store import (
+                extract_flat_cookie_dict,
+                inspect_storage_state_summary,
+                save_storage_state_dict,
+            )
 
             logger.info(f"【{target_cookie_id}】开始使用扫码登录cookie获取真实cookie...")
             logger.info(f"【{target_cookie_id}】扫码cookie长度: {len(qr_cookies_str)}")
@@ -14444,147 +14717,166 @@ class XianyuLive:
             qr_cookies_dict = trans_cookies(qr_cookies_str)
             logger.info(f"【{target_cookie_id}】扫码cookie字段数: {len(qr_cookies_dict)}")
 
-            # 使用统一的Playwright启动方法
-            playwright = await _start_playwright_safe(target_cookie_id)
-            if not playwright:
-                return False
+            real_cookies_dict = None
+            if isinstance(storage_state, dict) and storage_state.get('cookies'):
+                save_storage_state_dict(target_cookie_id, storage_state)
+                state_cookies = extract_flat_cookie_dict(storage_state)
+                summary = inspect_storage_state_summary(storage_state)
+                logger.info(
+                    f"【{target_cookie_id}】收到 Playwright 官方扫码完整 storage_state: {summary}"
+                )
+                if state_cookies.get('unb') and state_cookies.get('cookie2') and (
+                    state_cookies.get('_m_h5_tk') or state_cookies.get('havana_lgc2_77')
+                ):
+                    logger.info(
+                        f"【{target_cookie_id}】storage_state 已包含完整业务会话Cookie，跳过重复启动浏览器"
+                    )
+                    real_cookies_dict = state_cookies
 
-            # 启动浏览器（参照商品搜索的配置）
-            browser_args = [
-                '--no-sandbox',
-                '--disable-setuid-sandbox',
-                '--disable-dev-shm-usage',
-                '--disable-accelerated-2d-canvas',
-                '--no-first-run',
-                '--no-zygote',
-                '--disable-gpu',
-                '--disable-background-timer-throttling',
-                '--disable-backgrounding-occluded-windows',
-                '--disable-renderer-backgrounding',
-                '--disable-features=TranslateUI',
-                '--disable-ipc-flooding-protection',
-                '--disable-extensions',
-                '--disable-default-apps',
-                '--disable-sync',
-                '--disable-translate',
-                '--hide-scrollbars',
-                '--mute-audio',
-                '--no-default-browser-check',
-                '--no-pings'
-            ]
+            if real_cookies_dict is None:
+                # 使用统一的Playwright启动方法
+                playwright = await _start_playwright_safe(target_cookie_id)
+                if not playwright:
+                    return False
 
-            # 在Docker环境中添加额外参数
-            if os.getenv('DOCKER_ENV'):
-                browser_args.extend([
-                    # '--single-process',  # 注释掉，避免多用户并发时的进程冲突和资源泄漏
-                    '--disable-background-networking',
-                    '--disable-client-side-phishing-detection',
-                    '--disable-hang-monitor',
-                    '--disable-popup-blocking',
-                    '--disable-prompt-on-repost',
-                    '--disable-web-resources',
-                    '--metrics-recording-only',
-                    '--safebrowsing-disable-auto-update',
-                    '--enable-automation',
-                    '--password-store=basic',
-                    '--use-mock-keychain'
-                ])
+                # 启动浏览器（参照商品搜索的配置）
+                browser_args = [
+                    '--no-sandbox',
+                    '--disable-setuid-sandbox',
+                    '--disable-dev-shm-usage',
+                    '--disable-accelerated-2d-canvas',
+                    '--no-first-run',
+                    '--no-zygote',
+                    '--disable-gpu',
+                    '--disable-background-timer-throttling',
+                    '--disable-backgrounding-occluded-windows',
+                    '--disable-renderer-backgrounding',
+                    '--disable-features=TranslateUI',
+                    '--disable-ipc-flooding-protection',
+                    '--disable-extensions',
+                    '--disable-default-apps',
+                    '--disable-sync',
+                    '--disable-translate',
+                    '--hide-scrollbars',
+                    '--mute-audio',
+                    '--no-default-browser-check',
+                    '--no-pings'
+                ]
 
-            # 使用无头浏览器
-            browser = await playwright.chromium.launch(
-                headless=True,  # 改回无头模式
-                args=browser_args
-            )
+                # 在Docker环境中添加额外参数
+                if os.getenv('DOCKER_ENV'):
+                    browser_args.extend([
+                        # '--single-process',  # 注释掉，避免多用户并发时的进程冲突和资源泄漏
+                        '--disable-background-networking',
+                        '--disable-client-side-phishing-detection',
+                        '--disable-hang-monitor',
+                        '--disable-popup-blocking',
+                        '--disable-prompt-on-repost',
+                        '--disable-web-resources',
+                        '--metrics-recording-only',
+                        '--safebrowsing-disable-auto-update',
+                        '--enable-automation',
+                        '--password-store=basic',
+                        '--use-mock-keychain'
+                    ])
 
-            # 创建浏览器上下文
-            context_options = {
-                'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36'
-            }
+                # 使用无头浏览器
+                browser = await playwright.chromium.launch(
+                    headless=True,  # 改回无头模式
+                    args=browser_args
+                )
 
-            # 使用标准窗口大小
-            context_options['viewport'] = {'width': 1920, 'height': 1080}
+                # 创建浏览器上下文
+                context_options = {
+                    'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+                    'viewport': {'width': 1920, 'height': 1080},
+                }
+                if isinstance(storage_state, dict) and storage_state.get('cookies'):
+                    context_options['storage_state'] = {
+                        'cookies': storage_state.get('cookies', []),
+                        'origins': storage_state.get('origins', []),
+                    }
 
-            context = await browser.new_context(**context_options)
+                context = await browser.new_context(**context_options)
 
-            # 设置扫码登录获取的Cookie
-            cookies = []
-            for cookie_pair in qr_cookies_str.split('; '):
-                if '=' in cookie_pair:
-                    name, value = cookie_pair.split('=', 1)
-                    cookies.append({
-                        'name': name.strip(),
-                        'value': value.strip(),
-                        'domain': '.goofish.com',
-                        'path': '/'
-                    })
+                if not (isinstance(storage_state, dict) and storage_state.get('cookies')):
+                    # 设置扫码登录获取的Cookie
+                    cookies = []
+                    for cookie_pair in qr_cookies_str.split('; '):
+                        if '=' in cookie_pair:
+                            name, value = cookie_pair.split('=', 1)
+                            cookies.append({
+                                'name': name.strip(),
+                                'value': value.strip(),
+                                'domain': '.goofish.com',
+                                'path': '/'
+                            })
 
-            await context.add_cookies(cookies)
-            logger.info(f"【{target_cookie_id}】已设置 {len(cookies)} 个扫码Cookie到浏览器")
+                    await context.add_cookies(cookies)
+                    logger.info(f"【{target_cookie_id}】已设置 {len(cookies)} 个扫码Cookie到浏览器")
 
-            # 打印设置的扫码Cookie详情
-            logger.info(f"【{target_cookie_id}】=== 设置到浏览器的扫码Cookie ===")
-            for i, cookie in enumerate(cookies, 1):
-                logger.info(f"【{target_cookie_id}】{i:2d}. {cookie['name']}: {cookie['value'][:50]}{'...' if len(cookie['value']) > 50 else ''}")
+                    # 打印设置的扫码Cookie详情
+                    logger.info(f"【{target_cookie_id}】=== 设置到浏览器的扫码Cookie ===")
+                    for i, cookie in enumerate(cookies, 1):
+                        logger.info(f"【{target_cookie_id}】{i:2d}. {cookie['name']}: {cookie['value'][:50]}{'...' if len(cookie['value']) > 50 else ''}")
 
-            # 创建页面
-            page = await context.new_page()
+                # 创建页面
+                page = await context.new_page()
 
-            # 等待页面准备
-            await asyncio.sleep(0.1)
+                # 等待页面准备
+                await asyncio.sleep(0.1)
 
-            # 访问指定页面获取真实cookie
-            target_url = "https://www.goofish.com/im"
-            logger.info(f"【{target_cookie_id}】访问页面获取真实cookie: {target_url}")
+                # 访问指定页面获取真实cookie
+                target_url = "https://www.goofish.com/im"
+                logger.info(f"【{target_cookie_id}】访问页面获取真实cookie: {target_url}")
 
-            # 使用更灵活的页面访问策略
-            try:
-                # 首先尝试较短超时
-                await page.goto(target_url, wait_until='domcontentloaded', timeout=15000)
-                logger.info(f"【{target_cookie_id}】页面访问成功")
-            except Exception as e:
-                if 'timeout' in str(e).lower():
-                    logger.warning(f"【{target_cookie_id}】页面访问超时，尝试降级策略...")
-                    try:
-                        # 降级策略：只等待基本加载
-                        await page.goto(target_url, wait_until='load', timeout=20000)
-                        logger.info(f"【{target_cookie_id}】页面访问成功（降级策略）")
-                    except Exception as e2:
-                        logger.warning(f"【{target_cookie_id}】降级策略也失败，尝试最基本访问...")
-                        # 最后尝试：不等待任何加载完成
-                        await page.goto(target_url, timeout=25000)
-                        logger.info(f"【{target_cookie_id}】页面访问成功（最基本策略）")
-                else:
-                    raise e
+                # 使用更灵活的页面访问策略
+                try:
+                    # 首先尝试较短超时
+                    await page.goto(target_url, wait_until='domcontentloaded', timeout=15000)
+                    logger.info(f"【{target_cookie_id}】页面访问成功")
+                except Exception as e:
+                    if 'timeout' in str(e).lower():
+                        logger.warning(f"【{target_cookie_id}】页面访问超时，尝试降级策略...")
+                        try:
+                            # 降级策略：只等待基本加载
+                            await page.goto(target_url, wait_until='load', timeout=20000)
+                            logger.info(f"【{target_cookie_id}】页面访问成功（降级策略）")
+                        except Exception as e2:
+                            logger.warning(f"【{target_cookie_id}】降级策略也失败，尝试最基本访问...")
+                            # 最后尝试：不等待任何加载完成
+                            await page.goto(target_url, timeout=25000)
+                            logger.info(f"【{target_cookie_id}】页面访问成功（最基本策略）")
+                    else:
+                        raise e
 
-            # 等待页面完全加载并获取真实cookie
-            logger.info(f"【{target_cookie_id}】页面加载完成，等待获取真实cookie...")
-            await asyncio.sleep(2)
+                # 等待页面完全加载并获取真实cookie
+                logger.info(f"【{target_cookie_id}】页面加载完成，等待获取真实cookie...")
+                await asyncio.sleep(2)
 
-            # 执行一次刷新以确保获取最新的cookie
-            logger.info(f"【{target_cookie_id}】执行页面刷新获取最新cookie...")
-            try:
-                await page.reload(wait_until='domcontentloaded', timeout=12000)
-                logger.info(f"【{target_cookie_id}】页面刷新成功")
-            except Exception as e:
-                error_text = str(e).lower()
-                if 'net::err_aborted' in error_text or 'frame was detached' in error_text:
-                    logger.warning(f"【{target_cookie_id}】页面刷新被中断，继续直接读取当前上下文Cookie: {self._safe_str(e)}")
-                elif 'timeout' in error_text:
-                    logger.warning(f"【{target_cookie_id}】页面刷新超时，使用降级策略...")
-                    await page.reload(wait_until='load', timeout=15000)
-                    logger.info(f"【{target_cookie_id}】页面刷新成功（降级策略）")
-                else:
-                    raise e
-            await asyncio.sleep(1)
+                # 执行一次刷新以确保获取最新的cookie
+                logger.info(f"【{target_cookie_id}】执行页面刷新获取最新cookie...")
+                try:
+                    await page.reload(wait_until='domcontentloaded', timeout=12000)
+                    logger.info(f"【{target_cookie_id}】页面刷新成功")
+                except Exception as e:
+                    error_text = str(e).lower()
+                    if 'net::err_aborted' in error_text or 'frame was detached' in error_text:
+                        logger.warning(f"【{target_cookie_id}】页面刷新被中断，继续直接读取当前上下文Cookie: {self._safe_str(e)}")
+                    elif 'timeout' in error_text:
+                        logger.warning(f"【{target_cookie_id}】页面刷新超时，使用降级策略...")
+                        await page.reload(wait_until='load', timeout=15000)
+                        logger.info(f"【{target_cookie_id}】页面刷新成功（降级策略）")
+                    else:
+                        raise e
+                await asyncio.sleep(1)
 
-            # 获取更新后的真实Cookie
-            logger.info(f"【{target_cookie_id}】获取真实Cookie...")
-            updated_cookies = await context.cookies()
-
-            # 构造新的Cookie字典
-            real_cookies_dict = {}
-            for cookie in updated_cookies:
-                real_cookies_dict[cookie['name']] = cookie['value']
+                # 获取更新后的真实Cookie与完整storage_state
+                logger.info(f"【{target_cookie_id}】获取真实Cookie...")
+                updated_state = await context.storage_state()
+                real_cookies_dict = extract_flat_cookie_dict(updated_state)
+                if real_cookies_dict.get('unb') and real_cookies_dict.get('cookie2'):
+                    save_storage_state_dict(target_cookie_id, updated_state)
 
             # 现有账号不要直接整包覆盖旧Cookie，保留扫码前已经存在但本次页面未返回的字段
             from db_manager import db_manager
@@ -15118,87 +15410,55 @@ class XianyuLive:
             logger.info(f"【{self.cookie_id}】刷新前Cookie长度: {len(self.cookies_str)}")
             logger.info(f"【{self.cookie_id}】刷新前Cookie字段数: {len(self.cookies)}")
 
-            # 使用统一的Playwright启动方法
-            playwright = await _start_playwright_safe(self.cookie_id)
-            if not playwright:
-                return False
-
-            # 启动浏览器（参照商品搜索的配置）
-            browser_args = [
-                '--no-sandbox',
-                '--disable-setuid-sandbox',
-                '--disable-dev-shm-usage',
-                '--disable-accelerated-2d-canvas',
-                '--no-first-run',
-                '--no-zygote',
-                '--disable-gpu',
-                '--disable-background-timer-throttling',
-                '--disable-backgrounding-occluded-windows',
-                '--disable-renderer-backgrounding',
-                '--disable-features=TranslateUI',
-                '--disable-ipc-flooding-protection',
-                '--disable-extensions',
-                '--disable-default-apps',
-                '--disable-sync',
-                '--disable-translate',
-                '--hide-scrollbars',
-                '--mute-audio',
-                '--no-default-browser-check',
-                '--no-pings'
-            ]
-
-            # 在Docker环境中添加额外参数
-            if os.getenv('DOCKER_ENV'):
-                browser_args.extend([
-                    # '--single-process',  # 注释掉，避免多用户并发时的进程冲突和资源泄漏
-                    '--disable-background-networking',
-                    '--disable-client-side-phishing-detection',
-                    '--disable-hang-monitor',
-                    '--disable-popup-blocking',
-                    '--disable-prompt-on-repost',
-                    '--disable-web-resources',
-                    '--metrics-recording-only',
-                    '--safebrowsing-disable-auto-update',
-                    '--enable-automation',
-                    '--password-store=basic',
-                    '--use-mock-keychain'
-                ])
-
-            # Cookie刷新模式：读取账号配置以决定浏览器模式（默认无头）
-            account_info = db_manager.get_cookie_details(self.cookie_id) or {}
-            show_browser = bool(account_info.get('show_browser', False))
-            browser = await playwright.chromium.launch(
-                headless=not show_browser,
-                args=browser_args
+            from utils.browser_state_store import (
+                extract_flat_cookie_dict,
+                has_storage_state,
+                save_storage_state_dict,
+            )
+            from utils.browser_engine import (
+                get_async_playwright_factory,
+                get_profile_lock,
+                has_persistent_profile,
+                launch_account_persistent_context,
             )
 
-            # 创建浏览器上下文
-            context_options = {
-                'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36'
-            }
+            async_playwright_factory, engine_name = get_async_playwright_factory()
+            playwright = await async_playwright_factory().start()
 
-            # 使用标准窗口大小
-            context_options['viewport'] = {'width': 1920, 'height': 1080}
+            profile_lock = get_profile_lock(self.cookie_id)
+            await profile_lock.acquire()
+            try:
+                had_existing_state = has_persistent_profile(self.cookie_id) or has_storage_state(self.cookie_id)
+                context = await launch_account_persistent_context(
+                    playwright,
+                    self.cookie_id,
+                    engine_name=engine_name,
+                    viewport={'width': 1280, 'height': 800},
+                    seed_from_storage_state=True,
+                )
 
-            context = await browser.new_context(**context_options)
+                if not had_existing_state:
+                    # 兼容首次从未持久化过的历史账号：注入当前扁平 Cookie 作为种子
+                    cookies = []
+                    for cookie_pair in self.cookies_str.split('; '):
+                        if '=' in cookie_pair:
+                            name, value = cookie_pair.split('=', 1)
+                            cookies.append({
+                                'name': name.strip(),
+                                'value': value.strip(),
+                                'domain': '.goofish.com',
+                                'path': '/'
+                            })
+                    if cookies:
+                        await context.add_cookies(cookies)
+                        logger.info(f"【{self.cookie_id}】首次初始化持久化 Profile，已注入 {len(cookies)} 个历史Cookie")
 
-            # 设置当前Cookie
-            cookies = []
-            for cookie_pair in self.cookies_str.split('; '):
-                if '=' in cookie_pair:
-                    name, value = cookie_pair.split('=', 1)
-                    cookies.append({
-                        'name': name.strip(),
-                        'value': value.strip(),
-                        'domain': '.goofish.com',
-                        'path': '/'
-                    })
-
-            await context.add_cookies(cookies)
-            logger.info(f"【{self.cookie_id}】已设置 {len(cookies)} 个Cookie到浏览器")
-
-            # 创建页面
-            page = await context.new_page()
+                # 创建或复用页面
+                page = context.pages[0] if context.pages else await context.new_page()
+                browser = context  # 供 finally 统一关闭持久化上下文
+            except Exception:
+                profile_lock.release()
+                raise
 
             # 等待页面准备
             await asyncio.sleep(0.1)
@@ -15259,18 +15519,23 @@ class XianyuLive:
                     raise e
             await asyncio.sleep(1)
 
-            # Cookie刷新模式：正常更新Cookie
+            # Cookie刷新模式：正常更新Cookie并回写持久化 storage_state
             logger.info(f"【{self.cookie_id}】获取更新后的Cookie...")
-            updated_cookies = await context.cookies()
+            updated_state = await context.storage_state()
             
             # 获取并打印当前页面标题
             page_title = await page.title()
             logger.info(f"【{self.cookie_id}】当前页面标题: {page_title}")
 
-            # 构造新的Cookie字典
-            new_cookies_dict = {}
-            for cookie in updated_cookies:
-                new_cookies_dict[cookie['name']] = cookie['value']
+            # 构造新的Cookie字典（按域名优先级扁平化，避免多域同名Cookie互相覆盖）
+            new_cookies_dict = extract_flat_cookie_dict(updated_state)
+            current_url = str(page.url or '')
+            if (
+                new_cookies_dict.get('unb')
+                and new_cookies_dict.get('cookie2')
+                and not any(m in current_url for m in ('passport.goofish.com', 'mini_login', '/iv/'))
+            ):
+                save_storage_state_dict(self.cookie_id, updated_state)
 
             # 检查Cookie变化
             changed_cookies = []
@@ -15417,6 +15682,12 @@ class XianyuLive:
                         await self._force_close_resources(browser, playwright)
                     except Exception:
                         pass
+            finally:
+                try:
+                    if 'profile_lock' in locals() and profile_lock.locked():
+                        profile_lock.release()
+                except Exception:
+                    pass
 
     async def _async_close_browser(self, browser, playwright):
         """异步关闭：正常关闭，超时后强制关闭"""

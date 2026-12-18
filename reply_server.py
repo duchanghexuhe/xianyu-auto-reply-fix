@@ -7090,7 +7090,17 @@ async def check_qr_code_status(session_id: str, current_user: Dict[str, Any] = D
 
                 # 获取 Cookie 信息
                 cookies_info = qr_login_manager.get_session_cookies(session_id)
-                log_with_user('info', f"获取会话Cookie: {cookies_info}", current_user)
+                if cookies_info:
+                    log_with_user(
+                        'info',
+                        f"获取会话Cookie: unb={cookies_info.get('unb')}, "
+                        f"cookie_len={len(cookies_info.get('cookies') or '')}, "
+                        f"source={cookies_info.get('source')}, "
+                        f"has_storage_state={bool(cookies_info.get('storage_state'))}",
+                        current_user
+                    )
+                else:
+                    log_with_user('warning', f"获取会话Cookie为空: {session_id}", current_user)
 
                 if cookies_info:
                     # 异步处理 Cookie（不阻塞当前请求）
@@ -7099,7 +7109,8 @@ async def check_qr_code_status(session_id: str, current_user: Dict[str, Any] = D
                             account_info = await process_qr_login_cookies(
                                 cookies_info['cookies'],
                                 cookies_info['unb'],
-                                current_user
+                                current_user,
+                                storage_state=cookies_info.get('storage_state'),
                             )
                             log_with_user('info', f"扫码登录处理完成: {session_id}, 账号: {account_info.get('account_id', 'unknown')}", current_user)
                             qr_check_processed[session_id] = {
@@ -7297,7 +7308,12 @@ async def check_qr_code_status_lite(session_id: str, current_user: Dict[str, Any
         return {'status': 'error', 'message': str(e)}
 
 
-async def process_qr_login_cookies(cookies: str, unb: str, current_user: Dict[str, Any]) -> Dict[str, Any]:
+async def process_qr_login_cookies(
+    cookies: str,
+    unb: str,
+    current_user: Dict[str, Any],
+    storage_state: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """处理扫码登录获取的Cookie - 先获取真实cookie再保存到数据库"""
     try:
         user_id = current_user['user_id']
@@ -7373,11 +7389,20 @@ async def process_qr_login_cookies(cookies: str, unb: str, current_user: Dict[st
                 register_instance=False,
             )
 
+            # 如来自 Playwright 官方扫码登录，先持久化完整浏览器 storage_state
+            if storage_state:
+                try:
+                    from utils.browser_state_store import save_storage_state_dict
+                    save_storage_state_dict(account_id, storage_state)
+                except Exception as state_e:
+                    log_with_user('warning', f"持久化扫码登录 storage_state 失败: {state_e}", current_user)
+
             # 执行cookie刷新获取真实cookie
             refresh_success = await temp_instance.refresh_cookies_from_qr_login(
                 qr_cookies_str=cookies,
                 cookie_id=account_id,
-                user_id=user_id
+                user_id=user_id,
+                storage_state=storage_state,
             )
 
             if refresh_success:
