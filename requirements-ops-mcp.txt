@@ -1,0 +1,6 @@
+# 闲鱼管理系统专属运维 MCP（ops_mcp）增量依赖
+# 主项目已包含 httpx / pydantic / PyYAML / psutil，此处补充 MCP SDK
+mcp>=1.6.0
+httpx>=0.25.0
+PyYAML>=6.0.0
+psutil>=5.9.0
